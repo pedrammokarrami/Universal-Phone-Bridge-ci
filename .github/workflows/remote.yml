@@ -1,0 +1,119 @@
+name: Remote bridge
+
+# The remote stack only: signaling tests (Go, race), the Kotlin and Swift remote
+# libraries and their vectors, coturn's real startup and the signaling image.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: remote-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signaling:
+    name: Signaling server (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server/signaling
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.4"
+      - name: Resolve modules
+        run: go mod tidy
+      - name: Vet
+        run: go vet ./...
+      - name: Tests (race)
+        run: go test -race ./...
+
+  kotlin:
+    name: Kotlin remote library (JVM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Remote tests and existing core tests (no Android SDK)
+        working-directory: android
+        run: ./gradlew --console=plain -Ptether.libraryOnly=true :core:test
+      - name: Reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kotlin-test-reports
+          path: android/core/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  swift:
+    name: Swift remote library (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.0
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: TetherCore builds and the remote tests pass
+        run: swift test --filter RemoteTests
+
+  coturn:
+    name: Coturn startup and STUN reply
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install coturn
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends coturn
+      - name: Start coturn with the template
+        run: |
+          set -euo pipefail
+          export TURN_SECRET="ci-$(openssl rand -hex 16)"
+          export TURN_REALM="tether-ci"
+          export TURN_TEMPLATE="$PWD/server/relay/turnserver.conf.template"
+          chmod +x server/relay/entrypoint.sh
+          server/relay/entrypoint.sh > /tmp/coturn.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          started=0
+          for i in $(seq 1 20); do
+            if ! kill -0 "$pid" 2>/dev/null; then cat /tmp/coturn.log; exit 1; fi
+            if grep -qi "TURN server" /tmp/coturn.log; then started=1; break; fi
+            sleep 1
+          done
+          test "$started" = 1
+          timeout 10 turnutils_stunclient -p 3478 127.0.0.1
+          echo "coturn started and answered STUN"
+
+  docker:
+    name: Signaling image builds and boots
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the signaling image
+        run: docker build -f deploy/signaling.Dockerfile -t tether-signaling:ci server/signaling
+      - name: Boot it and read /healthz
+        run: |
+          set -euo pipefail
+          docker run -d --name signaling-ci -p 18080:8080 \
+            -e ALLOW_INSECURE=1 -e DATA_FILE=/tmp/signaling.json tether-signaling:ci
+          trap 'docker rm -f signaling-ci >/dev/null 2>&1 || true' EXIT
+          ok=0
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/healthz | tee /tmp/health.json; then ok=1; break; fi
+            sleep 1
+          done
+          test "$ok" = 1
+          grep -q '"ok":true' /tmp/health.json
+          echo "signaling image booted and answered health"

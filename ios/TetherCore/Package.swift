@@ -22,6 +22,6 @@ let package = Package(
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
                                                          "-Xlinker", "__info_plist", "-Xlinker", "Sources/tether-central/Info.plist"])]),
         .testTarget(name: "TetherCoreTests", dependencies: ["TetherCore"],
-                    resources: [.copy("vectors.json")]),
+                    resources: [.copy("vectors.json"), .copy("remote-vectors.json")]),
     ]
 )

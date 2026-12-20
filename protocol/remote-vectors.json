@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "room": "AAECAwQFBgcICQoLDA0ODw",
+  "secret": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "secretHashHex": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd",
+  "pushToken": "abababababababababababababababababababababababababababababababab",
+  "relay": "https://bridge.example.com",
+  "relayWithPort": "https://bridge.example.com:8443",
+  "relayEncoded": "https%3A%2F%2Fbridge.example.com%3A8443",
+  "pairLink": "tether://pair?c=BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.AAECAwQFBgcICQoLDA0ODw.UGhvbmU",
+  "remoteLink": "tether://pair?c=BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.AAECAwQFBgcICQoLDA0ODw.UGhvbmU&relay=https%3A%2F%2Fbridge.example.com%3A8443&room=AAECAwQFBgcICQoLDA0ODw&secret=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "invalidRelays": [
+    "http://bridge.example.com",
+    "https://bridge.example.com/path",
+    "https://bridge.example.com/?x=1",
+    "https://user:pass@bridge.example.com",
+    "https://bridge.example.com#frag",
+    "https://bridge.example.com:0",
+    "https://bridge.example.com:70000",
+    "https://bad_host.example.com",
+    "https://bridge.example.com//",
+    "https://",
+    "https://bridge.example.com:",
+    "https://bridge.example.com:abc",
+    "https://-bad.example.com",
+    "ftp://bridge.example.com"
+  ],
+  "invalidRooms": [
+    "",
+    "short",
+    "AAECAwQFBgcICQoLDA0ODw-",
+    "AAECAwQFBgcICQoLDA0OD.",
+    "AAECAwQFBgcICQoLDA0ODw=="
+  ],
+  "invalidSecrets": [
+    "",
+    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8-",
+    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh",
+    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+  ],
+  "invalidPushTokens": [
+    "",
+    "abc",
+    "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+    "abababababababababababababababababababababababababababababababa"
+  ]
+}

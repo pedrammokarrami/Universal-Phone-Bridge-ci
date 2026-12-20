@@ -46,6 +46,56 @@ those two devices can read or inject anything on the link, and no third party is
 - The iOS app's data is protected by iOS data protection. The Android app's long-term key is in the Android Keystore
   (non-exportable where the phone supports key agreement there; otherwise in the app's private storage).
 
+## Remote mode (`tether-relay/1`) — fork addition
+
+Remote mode is optional and never replaces Local Bluetooth mode. Its full design
+is in [protocol/REMOTE.md](protocol/REMOTE.md) and
+[protocol/TRANSPORT.md](protocol/TRANSPORT.md).
+
+- **End-to-end first.** The same Tether P-256 handshake and AES-256-GCM sealed
+  records run *inside* the remote carrier. The signaling server and TURN are
+  untrusted for content: they can drop or delay traffic (denial of service), but
+  cannot read or forge an SMS, contact, call state or audio record. TURN sees at
+  most DTLS-SRTP/STUN packets and relayed opaque frames.
+- **What the signaling server stores.** Room id, SHA-256 of the 256-bit room
+  secret (never the secret), the gateway display name, the iOS PushKit token,
+  timestamps and expiry — nothing else. The secret is sent only over HTTPS and
+  the server hashes it at rest. WebSocket tickets are single-use, 60 seconds,
+  stored hashed in memory and sent in the `Authorization` header, never in a URL.
+- **No content queue.** Binary records and JS text are relayed in arrival order
+  and dropped when the other peer is absent; no SMS, contact, call, audio,
+  phone number or text is written to disk, queued or logged. The server never
+  parses binary records.
+- **Pairing and rotation.** The QR code carries a 16-byte one-time Tether token
+  (marked used on the phone, as before), a random room id and a 256-bit room
+  secret. `POST /v1/rooms/rotate` replaces the secret (old QR codes stop
+  working); tickets issued before the rotation die within 60 seconds.
+  `POST /v1/rooms/renew` extends expiry (default 30 days).
+- **TURN credentials** are short-lived (default 1 hour) TURN REST credentials:
+  `username = <expiry>:<room>`, `password = base64(HMAC-SHA1(TURN_SECRET,
+  username))`. coturn is configured with `use-auth-secret`, no CLI, no multicast
+  and denied private-range peers; it never holds a Tether key.
+- **APNs/PushKit.** A push is sent only to wake an offline iOS client for a real
+  incoming call, at most once per 10 seconds per room. The payload is only
+  `{"aps":{"content-available":1},"tether":{"room":"<room>"}}`; it carries no
+  SMS, number or call content and is never used for SMS notifications or fake
+  calls. The APNs `.p8` key stays an operator secret in `deploy/.env`/secrets
+  and is never committed; the server's APNs provider token is signed ES256.
+- **Transport security.** All HTTP is HTTPS-only behind Caddy (TLS 1.2+,
+  HSTS); `ALLOW_INSECURE=1` exists only for local tests. HTTP is limited to
+  8 KiB bodies, 60 requests/minute per IP (behind the trusted proxy), 20,000
+  rooms by default; WebSocket frames are limited to 72,000 bytes binary / 16 KiB
+  text, 4,000 messages and 8 MiB per minute per socket, with a 75 s silence
+  timeout. Room metadata is stored atomically, mode 0600, in a directory 0700.
+- **Compatibility readers.** Older Tether readers ignore the extra query items
+  in `tether://pair?c=…&relay=…&room=…&secret=…`; the local apps and their
+  MIT licence and NOTICE are unchanged.
+
+Remote-mode limits: the server learns room ids, IP addresses and traffic timing;
+it can deny service; an attacker with the QR code has the room secret until it
+is rotated; WebRTC and app-level remote integration are specified but not yet
+wired into the apps (see `BUILD_REPORT.md`).
+
 ## Reporting a vulnerability
 
 Please report security problems privately, not in a public issue: use GitHub's private vulnerability reporting

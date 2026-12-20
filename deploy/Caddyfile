@@ -1,0 +1,19 @@
+{$DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	# No access_log here: URLs never carry the ticket, and paths are not kept.
+	handle /healthz {
+		reverse_proxy signaling:8080
+	}
+	handle /v1/* {
+		reverse_proxy signaling:8080
+	}
+	handle {
+		respond "Tether signaling (tether-relay/1)" 200
+	}
+}

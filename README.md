@@ -41,6 +41,20 @@ Android phone, over an end-to-end encrypted Bluetooth link. No server, no accoun
 
 </div>
 
+> **Universal Phone Bridge (this fork):** the Local mode above is Tether's own,
+> unchanged. This fork adds an optional **Remote** mode so the iPhone can reach
+> the SIM phone from another network through an end-to-end encrypted relay
+> (WebRTC/TURN + opaque WebSocket), with PushKit wake for real incoming calls.
+> The agreement between the Android and iPhone apps is in
+> [protocol/TRANSPORT.md](protocol/TRANSPORT.md) and
+> [protocol/REMOTE.md](protocol/REMOTE.md) / [remote vectors](protocol/remote-vectors.json);
+> the server, TURN and Docker setup are in [deploy/README.md](deploy/README.md);
+> install and build steps are in [INSTALL.md](INSTALL.md). The status and the
+> real CI evidence are in [BUILD_REPORT.md](BUILD_REPORT.md), the device test
+> record in [DEVICE_COMPATIBILITY.md](DEVICE_COMPATIBILITY.md), and the pricing
+> plan in [BUSINESS_PLAN.md](BUSINESS_PLAN.md). Upstream repository:
+> [amirwmr/tether](https://github.com/amirwmr/tether). Licence: MIT.
+
 ## What it is, and why
 
 Carry two SIMs but only want one phone in your hand? Tether makes an Android phone the SIM holder: it stays in a bag

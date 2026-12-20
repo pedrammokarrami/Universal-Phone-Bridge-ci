@@ -1,0 +1,95 @@
+services:
+  signaling:
+    build:
+      context: ../server/signaling
+      dockerfile: ../../deploy/signaling.Dockerfile
+    restart: unless-stopped
+    environment:
+      SIGNALING_ADDR: ":8080"
+      DATA_FILE: /data/signaling.json
+      TRUST_PROXY: "1"
+      ROOM_TTL_HOURS: ${ROOM_TTL_HOURS:-720}
+      MAX_ROOMS: ${MAX_ROOMS:-20000}
+      RATE_PER_MINUTE: ${RATE_PER_MINUTE:-60}
+      TURN_SECRET: ${TURN_SECRET:?TURN_SECRET is required}
+      TURN_URLS: ${TURN_URLS:-turn:${DOMAIN}:3478?transport=udp,turns:${DOMAIN}:5349?transport=tcp}
+      STUN_URLS: ${STUN_URLS:-stun:${DOMAIN}:3478}
+      TURN_TTL_SECONDS: ${TURN_TTL_SECONDS:-3600}
+      APNS_KEY_FILE: ${APNS_KEY_FILE:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_TOPIC: ${APNS_TOPIC:-}
+      APNS_ENV: ${APNS_ENV:-production}
+    volumes:
+      - signaling_data:/data
+      - ./secrets:/run/secrets:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    expose:
+      - "8080"
+    networks:
+      - tether
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  coturn:
+    image: coturn/coturn:4.19.2-r0
+    restart: unless-stopped
+    environment:
+      TURN_SECRET: ${TURN_SECRET:?TURN_SECRET is required}
+      TURN_REALM: ${TURN_REALM:-tether}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      TURN_TLS_CERT: ${TURN_TLS_CERT:-}
+      TURN_TLS_KEY: ${TURN_TLS_KEY:-}
+    entrypoint: ["/bin/sh", "/etc/coturn/entrypoint.sh"]
+    volumes:
+      - ../server/relay/turnserver.conf.template:/etc/coturn/turnserver.conf.template:ro
+      - ../server/relay/entrypoint.sh:/etc/coturn/entrypoint.sh:ro
+      - ./certs:/etc/coturn/certs:ro
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "5349:5349/udp"
+      - "5349:5349/tcp"
+      - "49160-49200:49160-49200/udp"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - tether
+
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    depends_on:
+      signaling:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is required}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - tether
+
+networks:
+  tether: {}
+
+volumes:
+  signaling_data: {}
+  caddy_data: {}
+  caddy_config: {}

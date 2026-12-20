@@ -43,6 +43,6 @@ let package = Package(
                     dependencies: ["TetherCore",
                                    .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: nonApple))],
                     path: "ios/TetherCore/Tests/TetherCoreTests",
-                    resources: [.copy("vectors.json")]),
+                    resources: [.copy("vectors.json"), .copy("remote-vectors.json")]),
     ]
 )

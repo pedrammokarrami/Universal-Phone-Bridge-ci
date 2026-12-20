@@ -45,3 +45,16 @@ from other sites.
 LGPL note: spake2-android is used as an unmodified library. If you distribute an APK built from this project, the
 LGPL-3.0 applies to that component: provide its source (https://github.com/MuntashirAkon/spake2-java) and allow it
 to be replaced, for example by pointing to this repository's build instructions.
+
+## Remote mode additions (Universal Phone Bridge fork)
+
+| Library / image | Version | Licence | Used for |
+| --- | --- | --- | --- |
+| gorilla/websocket (github.com/gorilla/websocket), fetched by Go | v1.5.3 | BSD-2-Clause | WebSocket server in `server/signaling` |
+| coturn (coturn/coturn Docker image, https://github.com/coturn/coturn) | 4.19.2-r0 | BSD-3-Clause | TURN relay; configuration only, the image is pulled at deploy |
+| Caddy (caddy:2.8.4-alpine Docker image, https://github.com/caddyserver/caddy) | 2.8.4 | Apache-2.0 | HTTPS reverse proxy in `deploy/Caddyfile` |
+| Go (golang:1.23.4-alpine), Alpine (alpine:3.21.2) | build images | BSD-3-Clause / MIT | Building the signaling image in `deploy/` |
+
+The Kotlin and Swift remote additions use only the existing Kotlin/JVM, Swift,
+CryptoKit/swift-crypto and libopus dependencies listed above. Tether's own MIT
+licence and NOTICE stay intact; the original authors' rights are preserved.
