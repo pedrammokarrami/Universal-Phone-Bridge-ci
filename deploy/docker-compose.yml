@@ -46,6 +46,7 @@ services:
     environment:
       TURN_SECRET: ${TURN_SECRET:?TURN_SECRET is required}
       TURN_REALM: ${TURN_REALM:-tether}
+      TURN_LISTENING_IP: ${TURN_LISTENING_IP:-}
       TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
       TURN_TLS_CERT: ${TURN_TLS_CERT:-}
       TURN_TLS_KEY: ${TURN_TLS_KEY:-}

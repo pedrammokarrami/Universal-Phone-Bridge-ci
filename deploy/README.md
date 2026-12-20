@@ -47,6 +47,8 @@ curl -fsS "https://${DOMAIN}/healthz"
 Caddy obtains the certificate on first start (ports 80/443 must be reachable).
 If the server is behind a cloud 1:1 NAT, set `TURN_EXTERNAL_IP` to its public
 IPv4; without it TURN allocations advertise the private address and relay fails.
+`TURN_LISTENING_IP` optionally binds coturn to one address (empty = all
+interfaces, the normal production setting; CI uses `127.0.0.1`).
 
 ## TURN check
 

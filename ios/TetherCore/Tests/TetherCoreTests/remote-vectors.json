@@ -13,7 +13,7 @@
     "http://bridge.example.com",
     "https://bridge.example.com/path",
     "https://bridge.example.com/?x=1",
-    "https://user:pass@bridge.example.com",
+    "https://@bridge.example.com",
     "https://bridge.example.com#frag",
     "https://bridge.example.com:0",
     "https://bridge.example.com:70000",

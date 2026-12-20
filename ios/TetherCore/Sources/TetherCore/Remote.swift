@@ -233,7 +233,11 @@ public struct TransportPolicy: Sendable {
     public var isCallActive: Bool { callActive }
 
     public mutating func onLocal(up: Bool, nowMs: Int64) {
-        if up == localConnected { return }
+        if up == localConnected {
+            // The first observation that there is no local link starts the grace.
+            if !up && localDownAt == nil { localDownAt = nowMs }
+            return
+        }
         localConnected = up
         localDownAt = up ? nil : nowMs
     }

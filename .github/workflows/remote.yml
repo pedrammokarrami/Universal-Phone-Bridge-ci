@@ -81,6 +81,7 @@ jobs:
           export TURN_SECRET="ci-$(openssl rand -hex 16)"
           export TURN_REALM="tether-ci"
           export TURN_TEMPLATE="$PWD/server/relay/turnserver.conf.template"
+          export TURN_LISTENING_IP="127.0.0.1"
           chmod +x server/relay/entrypoint.sh
           server/relay/entrypoint.sh > /tmp/coturn.log 2>&1 &
           pid=$!
@@ -92,6 +93,10 @@ jobs:
             sleep 1
           done
           test "$started" = 1
+          sleep 1
+          if ! kill -0 "$pid" 2>/dev/null; then cat /tmp/coturn.log; exit 1; fi
+          ss -lunp 2>/dev/null | grep 3478 || true
+          set +e
           python3 - <<'PY'
           import secrets, socket, struct, sys
           tx = secrets.token_bytes(12)
@@ -113,6 +118,12 @@ jobs:
               sys.exit(1)
           print("STUN binding success,", len(reply), "bytes")
           PY
+          stun=$?
+          set -e
+          if [ "$stun" -ne 0 ]; then
+            tail -n 80 /tmp/coturn.log || true
+            exit 1
+          fi
           echo "coturn started and answered STUN"
 
   docker:

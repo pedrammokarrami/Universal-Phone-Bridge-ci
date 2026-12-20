@@ -86,21 +86,21 @@ data class RemotePairing(val relay: String, val room: String, val secret: String
 
         /** Strict percent-decoding as UTF-8; null for a bad escape or bad UTF-8. */
         fun percentDecode(value: String): String? {
-            val out = java.io.ByteArrayOutputStream(value.length)
+            val input = value.toByteArray(Charsets.UTF_8)
+            val out = java.io.ByteArrayOutputStream(input.size)
             var i = 0
-            while (i < value.length) {
-                val c = value[i]
-                if (c == '%') {
-                    if (i + 2 >= value.length) return null
-                    val hi = hexValue(value[i + 1])
-                    val lo = hexValue(value[i + 2])
+            while (i < input.size) {
+                val b = input[i].toInt() and 0xff
+                if (b == 0x25) {
+                    if (i + 2 >= input.size) return null
+                    val hi = hexValue(input[i + 1].toInt().toChar())
+                    val lo = hexValue(input[i + 2].toInt().toChar())
                     if (hi < 0 || lo < 0) return null
                     out.write((hi shl 4) or lo)
                     i += 3
                 } else {
-                    val codePoint = value.codePointAt(i)
-                    out.write(String(Character.toChars(codePoint)).toByteArray(Charsets.UTF_8))
-                    i += Character.charCount(codePoint)
+                    out.write(b)
+                    i += 1
                 }
             }
             return try {
@@ -214,7 +214,11 @@ class TransportPolicy(
     val isCallActive get() = callActive
 
     fun onLocal(up: Boolean, nowMs: Long) {
-        if (up == localConnected) return
+        if (up == localConnected) {
+            // The first observation that there is no local link starts the grace.
+            if (!up && localDownAt == null) localDownAt = nowMs
+            return
+        }
         localConnected = up
         localDownAt = if (up) null else nowMs
     }

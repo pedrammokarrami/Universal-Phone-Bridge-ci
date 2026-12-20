@@ -10,6 +10,9 @@ CONF=/tmp/turnserver.conf
 sed -e "s|__TURN_SECRET__|${TURN_SECRET}|g" \
     -e "s|__TURN_REALM__|${TURN_REALM}|g" \
     "$TEMPLATE" > "$CONF"
+if [ -n "${TURN_LISTENING_IP:-}" ]; then
+  echo "listening-ip=${TURN_LISTENING_IP}" >> "$CONF"
+fi
 if [ -n "${TURN_EXTERNAL_IP:-}" ]; then
   echo "external-ip=${TURN_EXTERNAL_IP}" >> "$CONF"
 fi
