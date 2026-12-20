@@ -74,7 +74,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install coturn
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends coturn
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends coturn
+          # Ubuntu starts its own coturn from the package; stop it so the template is what listens on 3478.
+          sudo systemctl stop coturn || true
+          sudo systemctl disable coturn || true
       - name: Start coturn with the template
         run: |
           set -euo pipefail

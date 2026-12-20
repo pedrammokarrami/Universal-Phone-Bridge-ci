@@ -28,9 +28,10 @@ class RemoteTest {
 
         val parsed = RemotePairing.parse(remoteLink)
         assertNotNull(parsed)
-        assertEquals("https://bridge.example.com:8443", parsed!!.relay)
-        assertEquals(room, parsed.room)
-        assertEquals(secret, parsed.secret)
+        val remote = parsed!!
+        assertEquals("https://bridge.example.com:8443", remote.relay)
+        assertEquals(room, remote.room)
+        assertEquals(secret, remote.secret)
         assertTrue(RemotePairing.validRoom(room))
         assertTrue(RemotePairing.validSecret(secret))
 
@@ -39,17 +40,19 @@ class RemoteTest {
         val base = PairingCode.parse(baseLink)
         assertNotNull(extended)
         assertNotNull(base)
-        assertArrayEquals(base!!.peripheralKey, extended!!.peripheralKey)
-        assertArrayEquals(base.token, extended.token)
-        assertEquals(base.deviceName, extended.deviceName)
+        val baseCode = base!!
+        val extendedCode = extended!!
+        assertArrayEquals(baseCode.peripheralKey, extendedCode.peripheralKey)
+        assertArrayEquals(baseCode.token, extendedCode.token)
+        assertEquals(baseCode.deviceName, extendedCode.deviceName)
 
         // Building the extended link from the base link gives the vector back.
-        assertEquals(remoteLink, RemotePairing.withRemote(baseLink, parsed))
+        assertEquals(remoteLink, RemotePairing.withRemote(baseLink, remote))
         // A link that already carries remote items is not extended twice.
-        assertNull(RemotePairing.withRemote(remoteLink, parsed))
+        assertNull(RemotePairing.withRemote(remoteLink, remote))
         // A local-only link has no remote items.
         assertNull(RemotePairing.parse(baseLink))
-        assertNull(RemotePairing.withRemote("tether1:abc", parsed))
+        assertNull(RemotePairing.withRemote("tether1:abc", remote))
     }
 
     @Test fun relayUrlRulesAndEncoding() {
@@ -102,8 +105,9 @@ class RemoteTest {
         // The server stores SHA-256 of the decoded 32 secret bytes.
         val hash = RemoteAuth.secretHash(secret)
         assertNotNull(hash)
-        assertEquals(32, hash!!.size)
-        assertEquals(vectors.getString("secretHashHex"), Bytes.hex(hash))
+        val hashBytes = hash!!
+        assertEquals(32, hashBytes.size)
+        assertEquals(vectors.getString("secretHashHex"), Bytes.hex(hashBytes))
         assertEquals(vectors.getString("secretHashHex"), RemoteAuth.secretHashHex(secret))
         assertNull(RemoteAuth.secretHash("short"))
         assertNull(RemoteAuth.secretHashHex(room))
