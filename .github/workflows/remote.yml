@@ -92,7 +92,27 @@ jobs:
             sleep 1
           done
           test "$started" = 1
-          timeout 10 turnutils_stunclient -p 3478 127.0.0.1
+          python3 - <<'PY'
+          import secrets, socket, struct, sys
+          tx = secrets.token_bytes(12)
+          request = struct.pack("!HHI", 0x0001, 0, 0x2112A442) + tx
+          sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          sock.settimeout(3)
+          try:
+              sock.sendto(request, ("127.0.0.1", 3478))
+              reply, _ = sock.recvfrom(1024)
+          except Exception as exc:
+              print("STUN binding failed:", exc)
+              sys.exit(1)
+          if len(reply) < 20:
+              print("STUN reply too short:", len(reply))
+              sys.exit(1)
+          kind, size, cookie = struct.unpack("!HHI", reply[:8])
+          if kind != 0x0101 or cookie != 0x2112A442 or reply[8:20] != tx:
+              print("not a STUN binding success:", hex(kind), hex(cookie))
+              sys.exit(1)
+          print("STUN binding success,", len(reply), "bytes")
+          PY
           echo "coturn started and answered STUN"
 
   docker:

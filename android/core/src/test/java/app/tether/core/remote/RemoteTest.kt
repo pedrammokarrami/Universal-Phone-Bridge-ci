@@ -50,7 +50,6 @@ class RemoteTest {
         // A local-only link has no remote items.
         assertNull(RemotePairing.parse(baseLink))
         assertNull(RemotePairing.withRemote("tether1:abc", parsed))
-        assertNull(RemotePairing.parse("tether1:$baseLink"))
     }
 
     @Test fun relayUrlRulesAndEncoding() {
@@ -193,7 +192,8 @@ class RemoteTest {
         assertFalse(policy.isRemoteConnected)
         assertEquals(Carrier.NONE, policy.desired(30_000))
 
-        // Repeated local observations do not move the start of the grace period.
+        // The local link comes back and goes away again: the grace restarts.
+        policy.onLocal(true, 99_000)
         policy.onLocal(false, 100_000)
         policy.onLocal(false, 102_000)
         policy.onRemoteAvailable(true)

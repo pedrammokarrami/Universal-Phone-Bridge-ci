@@ -100,6 +100,7 @@ allocation through TURN from two networks still needs a device or laptop run.
   remote central) are specified in `protocol/REMOTE.md` §4–5 and their shared
   pairing/auth/policy layer is implemented in Kotlin and Swift (`Remote.kt`,
   `Remote.swift`); wiring them into the app screens is the next step and is
-  tracked honestly in `BUILD_REPORT.md`.
+  tracking in [BUILD_REPORT.md](../BUILD_REPORT.md).
 - One gateway and one client per room. Multiple paired gateways work as separate
   rooms; multiple simultaneous clients to one phone is not in this version.
+  Device compatibility and real-device status: [DEVICE_COMPATIBILITY.md](../DEVICE_COMPATIBILITY.md).

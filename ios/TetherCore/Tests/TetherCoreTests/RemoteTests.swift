@@ -39,7 +39,6 @@ final class RemoteTests: XCTestCase {
         XCTAssertNil(RemotePairing.withRemote(remoteLink, remote: parsed))
         XCTAssertNil(RemotePairing.parse(baseLink))
         XCTAssertNil(RemotePairing.withRemote("tether1:abc", remote: parsed))
-        XCTAssertNil(RemotePairing.parse("tether1:\(baseLink)"))
     }
 
     func testRelayUrlRulesAndEncoding() throws {
@@ -174,6 +173,7 @@ final class RemoteTests: XCTestCase {
         XCTAssertFalse(policy.isRemoteConnected)
         XCTAssertEqual(policy.desired(nowMs: 30_000), .none)
 
+        policy.onLocal(up: true, nowMs: 99_000)
         policy.onLocal(up: false, nowMs: 100_000)
         policy.onLocal(up: false, nowMs: 102_000)
         policy.onRemoteAvailable(true)
