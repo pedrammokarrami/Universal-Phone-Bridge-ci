@@ -119,30 +119,35 @@ Baseline for this phase: `10f45cb` (all seven remote jobs green). Checkpoint:
 | Android ↔ Android over the internet | **Not implemented** (the Android client app has the BLE link only) | See "Remaining for release" |
 | Real device matrix (SMS, calls, audio, network change, reboot) | **BLOCKED** | `docs/device-matrix.md`, every row NOT RUN |
 
-### CI evidence for this phase
+### CI evidence for this phase — final run on `9c62adc`
 
-Run on `316c43c` (the branch head when this report was written):
-https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50758399979 (the
-earlier run on `38a8597`, with the same feature set, is
-https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50757238323).
+All nine jobs reported **success** on the branch head `9c62adc` (no run page URL was recorded
+in this session; the job ids are below and each opens from the branch's Actions tab):
 
 | Job | Result | Job id |
 | --- | --- | --- |
-| Signaling server (Go), race detector, incl. the RTC relay test | **PASS** | 156633051272 |
-| Kotlin remote library: `:core:test` incl. `RtcTest` (11 cases) | **PASS** | 156633051199 |
-| Swift remote library (Linux): `RemoteTests` incl. the RTC and path-policy tests | **PASS** | 156633051267 |
-| Coturn startup and STUN reply | **PASS** | 156633050903 |
-| Signaling image builds and boots | **PASS** | 156633051132 |
-| Android app remote tests: gateway, settings, pairing screen, TURN config, RTC transport | **PASS** | 156633051133 |
-| Android release APK: tests, `:app:assembleRelease`, artifact + certificate + SHA-256 | **PASS** (debug-signed) | 156633051068 |
-| Apple app build and simulator pairing tests | see below | 156633051156 |
-| Apple unsigned IPA (sideload) | see below | 156633050721 |
+| Signaling server (Go), race detector, incl. the RTC relay test | **PASS** (39s) | 156636214143 |
+| Kotlin remote library: `:core:test` incl. `RtcTest` (11 cases) | **PASS** (48s) | 156636214484 |
+| Swift remote library (Linux): `RemoteTests` incl. RTC and path-policy tests | **PASS** | 156636214611 |
+| Coturn startup and STUN reply | **PASS** (22s) | 156636214565 |
+| Signaling image builds and boots | **PASS** (22s) | 156636214703 |
+| Android app remote tests: gateway, settings, pairing screen, TURN config, RTC transport | **PASS** (1m 37s) | 156636214688 |
+| Android release APK: tests, `:app:assembleRelease`, artifact + certificate + SHA-256 | **PASS** (debug-signed, 3m 57s) | 156636414409 |
+| Apple app build and remote pairing tests: Swift SDK tests, XcodeGen, Debug simulator build, `RemotePairingModelTests` | **PASS** (12m 19s) | 156636214395 |
+| Apple unsigned IPA (sideload): Release build with `WebRTC.framework` embedded | **PASS** (12m 22s) | 156636414786 |
 
 The Android release APK job is the strongest build evidence for the WebRTC integration on that
 side: `:app:compileReleaseKotlin` and `:app:assembleRelease` both consume
 `io.github.webrtc-sdk:android:137.7151.05` and produce an installable APK. The Apple jobs are the
-equivalent for `stasel/WebRTC` 159.0.0 and are the last thing this phase waits on; anything they
-find is fixed on this branch, never on `main`.
+equivalent for `stasel/WebRTC` 159.0.0: the simulator app builds with the framework linked and its
+pairing tests pass, and the Release archive embeds it. Both artifact jobs ran with the CI debug key
+for Android (no release keystore secret in the repository) and unsigned for Apple.
+
+Every job that failed before this run pointed at a real defect and was fixed on this branch, never on
+`main`: the server relay test's frame order, the Kotlin and Swift `RtcSignal`/`RtcPathPolicy` tests,
+the Android app's fake-carrier offer test and gateway compilation, the Apple app's WebRTC calls
+(`Int32`, the missing enum case, the switch returns), and XcodeGen's `embed`. None of them is hidden:
+the commit messages say what broke and what changed.
 
 ## 4. Real test coverage by category
 
