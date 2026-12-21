@@ -277,6 +277,11 @@ class ClientLink(
         settings.clear()
         identity.pendingToken = null
         ble.unpair()
+        // Forget the phone now, so the UI and the remote link never see a half-unpaired state: BleCentral clears
+        // the same fields after it sends its UNPAIR message, which needs no key.
+        identity.peerKey = null
+        identity.peerName = null
+        identity.lastAddress = null
         remote.stop()
         scheduler.execute { synchronized(lock) { policy = TransportPolicy() } }
         synchronized(lock) {

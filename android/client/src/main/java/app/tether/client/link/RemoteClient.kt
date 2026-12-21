@@ -570,10 +570,22 @@ class RemoteClient(
                 r.problem?.let { events.onProblem(it) }
                 log(if (reason == 4) "remote: the Android phone is busy" else "remote: the phone does not know this phone yet")
                 // The gateway closed its Transport on the REJECT: a fresh WebSocket makes it see `peer joined`.
-                reconnectNow(token, "rejected $reason")
+                dropSocket(token, "rejected $reason")
             }
-            ClientLinkPolicy.Reject.Fail -> reconnectNow(token, "rejected $reason")
+            ClientLinkPolicy.Reject.Fail -> dropSocket(token, "rejected $reason")
         }
+    }
+
+    /** Closes the current WebSocket: the reconnect back-off takes a fresh ticket and the gateway sees a new peer. */
+    private fun dropSocket(expected: Int, why: String) {
+        if (!isCurrent(expected)) return
+        watchdog?.cancel(false); watchdog = null
+        val sock = socket
+        socket = null; socketOpen = false; connecting = false; peerReady = false
+        runCatching { sock?.cancel() }
+        endSessionLocked(why, notify = true)
+        transport = "none"
+        if (running) scheduleReconnect(expected, why) else publishState()
     }
 
     private fun pairingExpired() {
@@ -658,13 +670,7 @@ class RemoteClient(
     private fun socketLost(expected: Int, webSocket: WebSocket, reason: String) {
         if (!isCurrent(expected) || socket !== webSocket) return
         log("remote: $reason")
-        val sock = socket
-        socket = null; socketOpen = false; connecting = false; peerReady = false
-        watchdog?.cancel(false); watchdog = null
-        runCatching { sock?.cancel() }
-        endSessionLocked("remote $reason", notify = true)
-        transport = "none"
-        if (running) scheduleReconnect(expected, reason) else publishState()
+        dropSocket(expected, reason)
     }
 
     private fun reconnectNow(expected: Int, why: String) {
