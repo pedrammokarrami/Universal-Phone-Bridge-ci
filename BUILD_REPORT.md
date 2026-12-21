@@ -55,7 +55,6 @@ push to `main` or on a pull request, so it has not run on this feature branch.
 A job is PASS only when GitHub reports its conclusion as "success".
 
 ### Feature branch commit `10f45cb` (current)
-
 Run: https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50704726139
 
 | Job | Result | Job id |
@@ -97,6 +96,28 @@ remote section uses `header:`/`footer:` form like the paired-state section).
 
 A failing job is never listed as passing. Remote on a physical phone is not
 covered by any of these jobs; it is BLOCKED below.
+
+## 3b. Production readiness: the WebRTC carrier (commits `24b9ef7` … )
+
+Baseline for this phase: `10f45cb` (all seven remote jobs green). Checkpoint:
+`backup/pre-production-readiness-2026-12-21` at `29cc1e5`. Nothing is merged to
+`main` and nothing is deployed.
+
+| Capability | Status | Evidence |
+| --- | --- | --- |
+| `tether-rtc/1` signaling relayed by the server (offer/answer/ice/use/bye) | **PASS** | Go test `TestRtcSignalingIsRelayedOpaqueAndNeverStored`: frames arrive byte-for-byte; the store holds no SDP, candidate or address |
+| Shared path rule (deadline, fallback, late channel, late `use`, no carrier) | **PASS** | `RtcTest` (JVM, 11 cases) and `RemoteTests.testRtcPathPolicyGatewayAndClient` (Swift) |
+| Android data channel carrier (`io.github.webrtc-sdk:android`) | **PASS (builds), BLOCKED (device)** | `:app:compileReleaseKotlin` and `:app:assembleRelease` in CI; a real ICE connection needs a device |
+| Gateway decides once and announces `use dc` / `use ws` | **PASS** | `RemoteGatewayTest`: a fake carrier opens → `webrtc` transport delivered, `use dc` sent, relay sees no record; a failed carrier → relay + `use ws` |
+| Records that cross the channel before the session attaches | **PASS** | `RtcTransportTest` (buffer, replay, one-shot close, refused send) |
+| ICE/TURN credentials from `POST /v1/turn` | **PASS (config)**, startup tested in CI (coturn job) | `TurnConfigTest` (Kotlin), `TurnConfig.parse` (Swift) |
+| ICE restart on a network change | **PASS (wiring)** | `RemoteGatewayTest` asserts `restartIce()` on a live session; a device is needed to see new candidates |
+| Fallback when WebRTC does not work at all | **PASS (rule + wiring)** | `noCarrier`, deadline and failure paths; the relay always stays open |
+| iPhone carrier (`stasel/WebRTC` 159.0.0, `#if canImport(WebRTC)`) | **PASS (builds)** when the Apple job resolves the package; device BLOCKED | `ios/Tether/Remote/RemoteWebRTC.swift` |
+| Voice over the data channel (Tether audio records) | **Implemented, BLOCKED (device)** | protocol/REMOTE.md §6.4 |
+| DTLS-SRTP media track | **Not adopted** (would need `RECORD_AUDIO`; audio comes from the privileged helper) | §6.4, this report §"Voice" |
+| Android ↔ Android over the internet | **Not implemented** (the Android client app has the BLE link only) | See "Remaining for release" |
+| Real device matrix (SMS, calls, audio, network change, reboot) | **BLOCKED** | `docs/device-matrix.md`, every row NOT RUN |
 
 ## 4. Real test coverage by category
 

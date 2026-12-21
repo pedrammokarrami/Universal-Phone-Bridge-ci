@@ -108,7 +108,7 @@ final class RemoteWebRTC: NSObject, RemoteDataCarrier {
                 }
             case .ice:
                 guard let text = signal.candidate else { return }
-                self.add(RTCIceCandidate(sdp: text, sdpMLineIndex: signal.sdpMLineIndex, sdpMid: signal.sdpMid))
+                self.add(RTCIceCandidate(sdp: text, sdpMLineIndex: Int32(signal.sdpMLineIndex), sdpMid: signal.sdpMid))
             case .use:
                 break // the gateway decides; this side only obeys `TetherLink`'s decision
             case .bye:
@@ -239,6 +239,7 @@ extension RemoteWebRTC: RTCPeerConnectionDelegate {
             case .disconnected: name = "disconnected"
             case .closed: name = "closed"
             case .new: name = "new"
+            case .count: name = "count"
             @unknown default: name = "unknown"
             }
             self.state = "ice \(name)"
