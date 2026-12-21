@@ -105,7 +105,8 @@ class RemoteGatewayTest {
             assertTrue(expiries.contains(111L) && expiries.contains(222L))
         } finally {
             gateway.stop()
-            server.shutdown()
+            Thread.sleep(100)
+            runCatching { server.shutdown() }
         }
     }
 
@@ -146,7 +147,8 @@ class RemoteGatewayTest {
             assertEquals("linked", gateway.state)
         } finally {
             gateway.stop()
-            server.shutdown()
+            Thread.sleep(100)
+            runCatching { server.shutdown() }
         }
     }
 

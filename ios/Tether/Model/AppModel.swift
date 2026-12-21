@@ -431,6 +431,7 @@ final class AppModel {
         if linkState.isConnected { linkChanged(.searching) }
         linkState = .unpaired; hasLiveStatus = false; sentForTests = nil; pendingRead = [:]
         activeCalls = [:]; remoteCalls = []; extensionPort.inCall = false
+        identity.peerKey = nil; identity.peerName = nil; identity.peripheralID = nil
         (identity as? RemoteConfigStore)?.remoteConfig = nil
         data = snapshot
         pendingIds = SyncIds(sms: [], calls: []); incomingContacts = []; contactsPageStart = true

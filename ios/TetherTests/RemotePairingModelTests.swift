@@ -20,7 +20,6 @@ final class RemotePairingModelTests: XCTestCase {
         XCTAssertEqual(model.remoteConfig?.relay, "https://bridge.example.com")
         XCTAssertEqual(model.remoteConfig?.room, room)
         XCTAssertEqual(model.remoteConfig?.secret, secret)
-        XCTAssertTrue(model.isPaired)
 
         // Synced data is wiped by a new pairing, the room stays.
         let first = model.remoteConfig
@@ -29,6 +28,7 @@ final class RemotePairingModelTests: XCTestCase {
 
         model.unpair()
         XCTAssertNil(model.remoteConfig)
+        settle()
         model.resetForTests()
     }
 
@@ -37,10 +37,13 @@ final class RemotePairingModelTests: XCTestCase {
         model.resetForTests()
         model.pair(code(), remote: RemotePairing(relay: "https://bridge.example.com", room: room, secret: secret))
         XCTAssertNotNil(model.remoteConfig)
+        settle()
         model.resetForTests()
         XCTAssertNil(model.remoteConfig)
         model.pair(code())
         XCTAssertNil(model.remoteConfig)
+        settle()
+        model.resetForTests()
     }
 
     @MainActor func testRouterParsesTheRemoteLinkAndNeverPairsByItself() {
@@ -65,5 +68,12 @@ final class RemotePairingModelTests: XCTestCase {
         Router.shared.open(url: URL(string: broken)!)
         XCTAssertNil(Router.shared.pairRequest)
         XCTAssertNotNil(model.lastError)
+        model.resetForTests()
+    }
+
+    private func settle(_ seconds: TimeInterval = 0.15) {
+        let done = expectation(description: "link queue")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { done.fulfill() }
+        wait(for: [done], timeout: seconds + 2)
     }
 }

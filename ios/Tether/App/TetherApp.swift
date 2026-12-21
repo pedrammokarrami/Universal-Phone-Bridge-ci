@@ -162,7 +162,7 @@ final class RemotePush: NSObject, PKPushRegistryDelegate {
     }
 
     private func uploadIfNeeded() {
-        MainActor.assumeIsolatedCompat {
+        MainActor.assumeIsolatedCompat { [self] in
             guard let token, let cfg = (AppModel.shared.identity as? RemoteConfigStore)?.remoteConfig?.pairing else { return }
             let key = "\(cfg.room)|\(cfg.secret)|\(token)"
             if lastUploaded == key { return }
