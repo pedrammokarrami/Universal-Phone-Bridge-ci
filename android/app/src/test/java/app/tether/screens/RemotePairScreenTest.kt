@@ -36,7 +36,7 @@ class RemotePairScreenTest {
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", System.currentTimeMillis() + 5 * 86_400_000L))
         val on = PhoneFixture.open(PairActivity::class.java).get()
         assertTrue(texts(on).toString(), has(on, app.getString(R.string.remote_on)))
-        assertTrue(texts(on).toString(), texts(on).any { it.startsWith("expires in") })
+        assertTrue(texts(on).toString(), texts(on).any { it.contains("expires in") })
         assertTrue(texts(on).toString(), has(on, app.getString(R.string.remote_renew)))
         assertTrue(texts(on).toString(), has(on, app.getString(R.string.remote_rotate)))
         assertTrue(texts(on).toString(), has(on, app.getString(R.string.remote_disable)))

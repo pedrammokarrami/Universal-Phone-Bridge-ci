@@ -24,13 +24,15 @@ struct LinkView: View {
                         linkState: model.linkState
                     ) { scanning = true }
                     if let r = model.remoteConfig {
-                        Section("Remote access") {
+                        Section {
                             LabeledContent("Relay", value: URL(string: r.relay)?.host ?? r.relay)
                             LabeledContent("State", value: remoteLine)
                             if let expiry = r.expiresAtMs {
                                 LabeledContent("Room expires", value: Date(timeIntervalSince1970: Double(expiry) / 1000)
                                     .formatted(date: .abbreviated, time: .omitted))
                             }
+                        } header: {
+                            Text("Remote access")
                         } footer: {
                             Text("Scan the new code from Tether on the Android phone; it includes this remote room.")
                         }
