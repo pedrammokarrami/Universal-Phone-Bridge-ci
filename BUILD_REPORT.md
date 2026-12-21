@@ -54,7 +54,7 @@ remote pairing tests). Tether's own `.github/workflows/ci.yml` only runs on a
 push to `main` or on a pull request, so it has not run on this feature branch.
 A job is PASS only when GitHub reports its conclusion as "success".
 
-### Feature branch commit `10f45cb` (current)
+### Feature branch commit `10f45cb` (earlier phase)
 Run: https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50704726139
 
 | Job | Result | Job id |
@@ -118,6 +118,31 @@ Baseline for this phase: `10f45cb` (all seven remote jobs green). Checkpoint:
 | DTLS-SRTP media track | **Not adopted** (would need `RECORD_AUDIO`; audio comes from the privileged helper) | §6.4, this report §"Voice" |
 | Android ↔ Android over the internet | **Not implemented** (the Android client app has the BLE link only) | See "Remaining for release" |
 | Real device matrix (SMS, calls, audio, network change, reboot) | **BLOCKED** | `docs/device-matrix.md`, every row NOT RUN |
+
+### CI evidence for this phase
+
+Run on `316c43c` (the branch head when this report was written):
+https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50758399979 (the
+earlier run on `38a8597`, with the same feature set, is
+https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50757238323).
+
+| Job | Result | Job id |
+| --- | --- | --- |
+| Signaling server (Go), race detector, incl. the RTC relay test | **PASS** | 156633051272 |
+| Kotlin remote library: `:core:test` incl. `RtcTest` (11 cases) | **PASS** | 156633051199 |
+| Swift remote library (Linux): `RemoteTests` incl. the RTC and path-policy tests | **PASS** | 156633051267 |
+| Coturn startup and STUN reply | **PASS** | 156633050903 |
+| Signaling image builds and boots | **PASS** | 156633051132 |
+| Android app remote tests: gateway, settings, pairing screen, TURN config, RTC transport | **PASS** | 156633051133 |
+| Android release APK: tests, `:app:assembleRelease`, artifact + certificate + SHA-256 | **PASS** (debug-signed) | 156633051068 |
+| Apple app build and simulator pairing tests | see below | 156633051156 |
+| Apple unsigned IPA (sideload) | see below | 156633050721 |
+
+The Android release APK job is the strongest build evidence for the WebRTC integration on that
+side: `:app:compileReleaseKotlin` and `:app:assembleRelease` both consume
+`io.github.webrtc-sdk:android:137.7151.05` and produce an installable APK. The Apple jobs are the
+equivalent for `stasel/WebRTC` 159.0.0 and are the last thing this phase waits on; anything they
+find is fixed on this branch, never on `main`.
 
 ## 4. Real test coverage by category
 

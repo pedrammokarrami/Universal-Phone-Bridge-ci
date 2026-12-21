@@ -40,7 +40,6 @@ targets:
         product: Perception
       - package: WebRTC
         product: WebRTC
-        embed: true
     configFiles:
       Debug: Config/Tether.xcconfig
       Release: Config/Tether.xcconfig
