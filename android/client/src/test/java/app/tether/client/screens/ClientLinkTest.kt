@@ -4,6 +4,7 @@ import app.tether.client.link.BleCentral
 import app.tether.client.screens.ClientFixture.app
 import app.tether.core.PairingCode
 import app.tether.core.remote.RemotePairing
+import app.tether.remote.RemoteSettings
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,7 +93,7 @@ class ClientLinkTest {
         app.identity.peerKey = ByteArray(65) { 4 }
         app.identity.peerName = "Test phone"
         // A remote room with a bad secret: load() rejects it, so no remote link runs.
-        app.remoteSettings.save(app.tether.remote.RemoteSettings.Config("https://127.0.0.1:9", room, "bad", 0))
+        app.remoteSettings.save(RemoteSettings.Config("https://127.0.0.1:9", room, "bad", 0))
         assertNull(app.remoteSettings.load())
         app.changed()
         Screens.idle()
