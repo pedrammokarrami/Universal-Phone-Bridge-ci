@@ -125,19 +125,28 @@ the Link screen, from `CentralSession` ping/pong), call audio latency with the p
 
 | Claim | Evidence | Status |
 | --- | --- | --- |
-| Audio frames travel as sealed records on both carriers end to end | `RemoteClientTest.aDataChannelLostMidSessionContinuesOnTheRelay` sends an `AudioFrame` over the fake data channel to the fake phone (sealed and opened by the shared core); `RemoteClientTest.theRelayCarriesThePairingAndTheSealedRecords` sends and receives audio over the real local WebSocket | **PASS (automated)** |
-| The same client session stack carries audio on local and remote | `CentralSession` is unchanged and used by both pipes; `ClientLink.sendAudio`/`onAudio` route to the active side | **PASS (automated, code + tests)** |
+| Audio frames travel as sealed records on both carriers end to end | `RemoteClientTest.aDataChannelLostMidSessionContinuesOnTheRelay` sends an `AudioFrame` over the fake data channel to the fake phone (sealed and opened by the shared core); `RemoteClientTest.theRelayCarriesThePairingAndTheSealedRecords` sends and receives audio over the real local WebSocket; `RemoteAudioTransportTest.audioFlowsBothWaysOverARealClientSessionAndRecoversAfterReconnect` sends 200 Opus frames each way over the real handshake and AES-256-GCM records, then recovers after a cut and a new handshake; the staging end-to-end carries sealed records over the relay and over a real WebRTC DataChannel | **PASS (automated)** |
+| The same client session stack carries audio on local and remote | `CentralSession` is unchanged and used by both pipes; `LinkSwitch` routes `sendAudio`/`onAudio` to the active carrier and drops records of an inactive one (`TransportSwitchIntegrationTest`) | **PASS (automated, code + tests)** |
+| Drop-late above the 4 KiB backlog, recovery after reconnect | `RemoteAudioTransportTest` measures both (80 frames queued on the pipe drop; after a cut a new handshake and 10 frames each way arrive) and records them in `build/audio-metrics/remote-audio-metrics.properties` (CI artifact `remote-audio-metrics`) | **PASS (automated JVM measurement)** |
+| Loss, reordering, duplicates, replay and tampering | `RemoteAudioTransportTest.sealedAudioRecordsMeasuredWithLossReorderingDuplicatesAndReplayProtection`: 3,000 frames (60 s of Opus) through 5 % loss, 2 % duplicates and 3 % swaps; every accepted record authentic, duplicates dropped by the counter, a strict reader rejects a replay, a tampered record changes nothing, an old session's record and a wrong-direction record fail authentication | **PASS (automated)** |
+| Jitter buffering conceals a gap and recovers | `RemoteAudioTransportTest.jitterBufferConcealsAGapAndRecoversWithCompletedAudio`: real `PlayoutBuffer` with 0–4 ms arrival jitter and a 200 ms gap; concealed samples, underruns, recovery and the bounded backlog are measured | **PASS (automated JVM measurement)** |
 | No WebRTC audio track is created / no new permission | `RemoteClient.beginSession` calls `carrier.start(ice, offer = false)` and `RemoteRtc` creates only a data channel; the client manifest is unchanged and adds no permission; call audio still uses `RECORD_AUDIO` as before | **PASS (automated, build + manifest)** |
 | Drop-late on the relay uses the WebSocket queue size; data channel has no drop-late | `RemoteClient.WsPipe.backlog` = `queueSize()`, `DcPipe.backlog` = 0, `CentralSession.MAX_AUDIO_BACKLOG` | **PASS (automated, code)** |
 | Opus/PCMU codec frames, playout buffer | Ported rules and tests unchanged (`PlayoutTest`, `ClientCoreTest`, `CallTrackerTest`) | **PASS (automated)** |
-| Audio heard on a real remote call, quality, echo, latency, data usage | needs two phones, a SIM and a TURN host | **BLOCKED** (device matrix rows 3–5, 11) |
+| Audio heard on a real remote call, quality, echo, latency, data usage | needs two phones, a SIM and a reachable TURN host; the exact procedure is [DEVICE_TEST_PROCEDURE.md](DEVICE_TEST_PROCEDURE.md) (R1–R6), `tools/device-remote-test.sh` captures the logs; no phone was available in this cycle | **BLOCKED** (all device rows NOT RUN) |
+
+The JVM measurements are transport-level only (sealing/opening, the pipe backlog, the record counter, the
+playout buffer); they are not microphone, speaker or radio evidence and do not mark any device row PASS.
+
 
 ## 7. Open items
 
-1. Real remote call audio in both directions (Opus and PCMU) on Android ↔ Android and Android ↔ iOS — BLOCKED.
-2. Measure latency and data usage against §5 — BLOCKED.
+1. Real remote call audio in both directions (Opus and PCMU) on Android ↔ Android and Android ↔ iOS — BLOCKED
+   (no devices; procedure in [DEVICE_TEST_PROCEDURE.md](DEVICE_TEST_PROCEDURE.md)).
+2. Measure latency and data usage on a device against §5 — BLOCKED. The JVM transport measurements are in
+   §6 and the CI artifact `remote-audio-metrics`; they do not replace device figures.
 3. Data-channel drop-late: `RemoteCarrier` does not expose the SCTP buffered amount; an opt-in field would let
    the client drop late audio frames on a backed-up channel as it does on the relay.
 4. A remote call during a network change: the ICE restart path is wired (gateway offers, client answers) and the
-   fallback to the relay is tested with a fake carrier, but the audible gap on a real hand-over is unmeasured —
-   BLOCKED.
+   fallback to the relay is tested over a real data channel and relay in the staging end-to-end, but the
+   audible gap on a real hand-over between Wi-Fi and cellular is unmeasured — BLOCKED (row R6).

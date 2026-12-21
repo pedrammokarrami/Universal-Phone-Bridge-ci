@@ -52,10 +52,10 @@ if [ "$ok" != 1 ]; then
   exit 1
 fi
 
-# coturn: the TURN server line in its log means the listener is up.
+# coturn: the relay ports being initialized (or the TURN server line) means the listener is up.
 ok=0
 for i in $(seq 1 30); do
-  if $COMPOSE logs --no-color coturn 2>/dev/null | grep -qi "TURN server"; then ok=1; break; fi
+  if $COMPOSE logs --no-color coturn 2>/dev/null | grep -qiE "Relay ports initialization done|TURN server"; then ok=1; break; fi
   sleep 1
 done
 if [ "$ok" != 1 ]; then

@@ -7,6 +7,14 @@ is attached to the report. CI passing is never evidence for a device row.
 Statuses used here: **PASS** (ran, observed), **FAIL** (ran, did not work), **BLOCKED** (could not
 run — say why), **NOT RUN** (not attempted this cycle).
 
+**The exact procedure, commands and evidence names for every row are in
+[DEVICE_TEST_PROCEDURE.md](DEVICE_TEST_PROCEDURE.md); `tools/device-remote-test.sh` checks the two adb devices,
+installs the APKs, toggles Bluetooth/Wi-Fi and captures the logs.** In the Android-client production-validation
+cycle no two physical phones (and no iPhone, Apple account or APNs key) were available, so **all 18 rows below
+remain NOT RUN or BLOCKED**; see [REAL_DEVICE_VALIDATION_REPORT.md](../REAL_DEVICE_VALIDATION_REPORT.md). The
+staging end-to-end exercises the same protocol between two real aiortc WebRTC peers through the real signaling
+server, Caddy and coturn, but it is not a device result and marks none of these rows PASS.
+
 ## What a run needs
 
 | Item | Needed for |
@@ -86,6 +94,27 @@ microphone permission, and the telephony bridge injects audio from the privilege
 
 ## What was verified without devices in this cycle
 
+- The **staging end-to-end** (`tools/remote-e2e/e2e.py`, CI job `Staging stack and real WebRTC end-to-end`):
+  two real aiortc peers through Caddy's internal CA, the real signaling server and the real coturn on loopback —
+  SDP offer/answer, host + STUN `srflx` + TURN `relay` candidates, ICE/DTLS/SCTP DataChannel, `use dc`,
+  data-channel loss and fallback to the relay, the Tether handshake and AES-256-GCM records on both carriers,
+  duplicate/old-session replay rejection, fresh tickets after a reconnect, room secret rotation, and
+  `turnutils_uclient` TURN allocations over UDP and TCP. This is a real network stack in CI, **not** a phone.
+- **Transport switching** (`TransportSwitchIntegrationTest`, `:client:testDebugUnitTest`): the production
+  `LinkSwitch` drives two real Tether sessions (real P-256 handshake and AES-256-GCM records over in-memory
+  wires) — local preferred, remote after 10 s without local, a call keeping the remote carrier, local
+  replacing remote, remote loss reconnecting, stop/unpair cleanup and an expired pairing.
+- **Audio transport** (`RemoteAudioTransportTest`, `:client:testDebugUnitTest`): 200 Opus frames each way over
+  real sealed records (CentralSession ↔ phone session), drop-late above the 4 KiB backlog, reconnect recovery
+  (frames both ways after a new handshake), 3,000 frames under 5 % loss / 2 % duplicates / 3 % reordering with
+  duplicate and replay rejection, and playout concealment of a 200 ms gap. Measurements are written to
+  `build/audio-metrics/remote-audio-metrics.properties` and uploaded as the `remote-audio-metrics` CI artifact.
+  They measure the JVM transport, not radio, microphone or speakers.
+- The signaling server's **logs and metrics** carry only counts and fixed names
+  (`server/signaling/metrics_test.go`): no secret, ticket, SDP, Authorization header or message body in the
+  `/metrics` scrape or the structured logs; counters move for drops, rate limits, wake outcomes, TURN
+  credentials; rooms are isolated; TURN credentials expire, are scoped to one room/secret and bounded to
+  60 s…24 h.
 - The signaling server relays `tether-rtc/1` frames byte-for-byte and stores none of them
   (`server/signaling/server_test.go`, `TestRtcSignalingIsRelayedOpaqueAndNeverStored`).
 - The path rules (deadline, fallback, late decision, late channel) are tested on the JVM and in
