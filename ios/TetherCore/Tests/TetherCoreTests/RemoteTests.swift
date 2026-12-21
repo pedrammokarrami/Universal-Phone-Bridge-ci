@@ -274,14 +274,20 @@ final class RemoteTests: XCTestCase {
         client.onDecision(.dataChannel)
         XCTAssertEqual(client.path(nowMs: 1_000), .dataChannel)
 
+        // No framework in this build (or no TURN credentials): the relay at once, no 4 s wait.
+        var bare = RtcPathPolicy(role: .client, deadlineMs: 4_000)
+        bare.onPeerJoined(nowMs: 0)
+        bare.noCarrier()
+        XCTAssertEqual(bare.path(nowMs: 10), .webSocket)
+        XCTAssertTrue(bare.dataChannelFailed)
+
         var late = RtcPathPolicy(role: .client, deadlineMs: 4_000)
         late.onPeerJoined(nowMs: 0)
         XCTAssertEqual(late.path(nowMs: 4_000), .webSocket)
         late.onDecision(.dataChannel)                                        // too late to move the session
         XCTAssertEqual(late.path(nowMs: 4_100), .webSocket)
 
-        var again = RtcPathPolicy(role: .gateway, deadlineMs: 4_000)
-        again.onPeerJoined(nowMs: 0)
+        var again = RtcPathPolicy(role: .gateway, deadlineMs: 4_000)        again.onPeerJoined(nowMs: 0)
         again.onDataChannelFailed(nowMs: 100)
         XCTAssertEqual(again.path(nowMs: 200), .webSocket)
         again.onPeerJoined(nowMs: 60_000)

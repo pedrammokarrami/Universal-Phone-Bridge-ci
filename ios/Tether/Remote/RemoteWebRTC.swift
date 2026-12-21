@@ -239,7 +239,6 @@ extension RemoteWebRTC: RTCPeerConnectionDelegate {
             case .disconnected: name = "disconnected"
             case .closed: name = "closed"
             case .new: name = "new"
-            case .count: name = "count"
             @unknown default: name = "unknown"
             }
             self.state = "ice \(name)"

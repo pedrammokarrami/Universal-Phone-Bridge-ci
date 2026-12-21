@@ -1,5 +1,6 @@
 package app.tether.core.remote
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -8,6 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RtcTest {
+    /** A frame of exactly the shape the apps exchange, without a long escaped literal. */
+    private fun offerFrame(sdpChars: Int): String = JSONObject()
+        .put("t", "rtc").put("v", 1).put("kind", "offer").put("sdp", "x".repeat(sdpChars))
+        .toString()
+
     @Test
     fun offerRoundTrip() {
         val sdp = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
@@ -17,8 +23,8 @@ class RtcTest {
         assertEquals(RtcSignal.Kind.OFFER, parsed?.kind)
         assertEquals(sdp, parsed?.sdp)
         assertNull(parsed?.path)
-        assertTrue(text.contains("\"t\":\"rtc\""))
-        assertTrue(text.contains("\"v\":1"))
+        assertEquals("rtc", JSONObject(text).getString("t"))
+        assertEquals(1, JSONObject(text).getInt("v"))
     }
 
     @Test
@@ -29,44 +35,49 @@ class RtcTest {
         assertEquals("0", back?.sdpMid)
         assertEquals(0, back?.sdpMLineIndex)
 
-        // A mid-less candidate (Android emits those for some stacks) is still valid.
+        // A mid-less candidate (some stacks emit those) is still valid.
         assertNotNull(RtcSignal.parse(RtcSignal(RtcSignal.Kind.ICE, candidate = "candidate:2 1 tcp 1 1.2.3.4 9 typ host").encode()!!))
 
         val use = RtcSignal(RtcSignal.Kind.USE, path = RtcSignal.Path.DATACHANNEL)
         assertEquals(RtcSignal.Path.DATACHANNEL, RtcSignal.parse(use.encode()!!)?.path)
-        assertEquals(RtcSignal.Path.WEBSOCKET, RtcSignal.parse(RtcSignal(RtcSignal.Kind.USE, path = RtcSignal.Path.WEBSOCKET).encode()!!)?.path)
+        assertEquals(
+            RtcSignal.Path.WEBSOCKET,
+            RtcSignal.parse(RtcSignal(RtcSignal.Kind.USE, path = RtcSignal.Path.WEBSOCKET).encode()!!)?.path,
+        )
         assertNull(RtcSignal(RtcSignal.Kind.USE).encode())
-        assertNull(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"use\",\"path\":\"carrier-pigeon\"}"))
+        assertNull(RtcSignal.parse(JSONObject().put("t", "rtc").put("v", 1)
+            .put("kind", "use").put("path", "carrier-pigeon").toString()))
     }
 
     @Test
     fun rejectsForeignBrokenAndOversizedMessages() {
-        assertNull(RtcSignal.parse("{\"t\":\"hello\",\"role\":\"client\"}"))
-        assertNull(RtcSignal.parse("{\"t\":\"peer\",\"state\":\"joined\"}"))
+        assertNull(RtcSignal.parse(JSONObject().put("t", "hello").put("role", "client").toString()))
+        assertNull(RtcSignal.parse(JSONObject().put("t", "peer").put("state", "joined").toString()))
         assertNull(RtcSignal.parse("not json"))
-        assertNull(RtcSignal.parse("{\"t\":\"rtc\",\"kind\":\"offer\",\"sdp\":\"x\"}"))            // no version
-        assertNull(RtcSignal.parse("{\"t\":\"rtc\",\"v\":2,\"kind\":\"offer\",\"sdp\":\"x\"}"))     // other version
-        assertNull(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"telepathy\"}"))
-        assertNull(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"offer\"}"))                   // no sdp
-        assertNull(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"offer\",\"sdp\":\"" + "x".repeat(RtcSignal.MAX_SDP) + "\"}"))
-        assertNull(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"ice\",\"candidate\":\"\""}))
+        assertNull(RtcSignal.parse(JSONObject().put("t", "rtc").put("kind", "offer").put("sdp", "x").toString()))
+        assertNull(RtcSignal.parse(JSONObject().put("t", "rtc").put("v", 2).put("kind", "offer").put("sdp", "x").toString()))
+        assertNull(RtcSignal.parse(JSONObject().put("t", "rtc").put("v", 1).put("kind", "telepathy").toString()))
+        assertNull(RtcSignal.parse(JSONObject().put("t", "rtc").put("v", 1).put("kind", "offer").toString()))
+        assertNull(RtcSignal.parse(offerFrame(RtcSignal.MAX_SDP + 1)))
+        assertNull(RtcSignal.parse(JSONObject().put("t", "rtc").put("v", 1)
+            .put("kind", "ice").put("candidate", "").toString()))
         assertNull(RtcSignal(RtcSignal.Kind.ICE, candidate = "x".repeat(RtcSignal.MAX_CANDIDATE + 1)).encode())
         assertNull(RtcSignal(RtcSignal.Kind.OFFER, sdp = "x".repeat(RtcSignal.MAX_SDP + 1)).encode())
-        // A text frame the server would refuse (16 KiB) never reaches the socket.
-        assertNull(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"offer\",\"sdp\":\"" + "x".repeat(RtcSignal.MAX_TEXT) + "\"}"))
+        // A text frame the server would refuse (16 KiB) is refused before it reaches the socket.
+        assertNull(RtcSignal.parse(offerFrame(RtcSignal.MAX_TEXT)))
     }
 
     @Test
     fun gatewayUsesTheDataChannelWhenItOpens() {
         val policy = RtcPathPolicy(RtcPathPolicy.Role.GATEWAY, deadlineMs = 4_000)
-        assertEquals(RtcPathPolicy.Path.WEBSOCKET, policy.path(nowMs = 0))   // nothing started: no session
+        assertEquals(RtcPathPolicy.Path.WEBSOCKET, policy.path(nowMs = 0)) // nothing started: no session
         policy.onPeerJoined(nowMs = 1_000)
         assertEquals(RtcPathPolicy.Path.PENDING, policy.path(nowMs = 2_000))
         assertNull(policy.announcement(nowMs = 2_000))
         policy.onDataChannelOpen(nowMs = 1_800)
         assertEquals(RtcPathPolicy.Path.DATACHANNEL, policy.path(nowMs = 1_900))
         assertEquals(RtcSignal.Path.DATACHANNEL, policy.announcement(nowMs = 1_900))
-        assertNull(policy.announcement(nowMs = 2_000))                        // announced once
+        assertNull(policy.announcement(nowMs = 2_000))                   // announced once
         assertTrue(policy.dataChannelOpen)
     }
 
@@ -98,7 +109,7 @@ class RtcTest {
         policy.onDataChannelOpen(nowMs = 700)
         // The channel being open is not a decision: the gateway announces which carrier is used.
         assertEquals(RtcPathPolicy.Path.PENDING, policy.path(nowMs = 900))
-        assertNull(policy.announcement(nowMs = 900))                          // a client never announces
+        assertNull(policy.announcement(nowMs = 900))                     // a client never announces
         policy.onDecision(RtcSignal.Path.DATACHANNEL)
         assertEquals(RtcPathPolicy.Path.DATACHANNEL, policy.path(nowMs = 1_000))
     }
@@ -120,9 +131,23 @@ class RtcTest {
         policy.onPeerJoined(nowMs = 0)
         policy.onDataChannelFailed(nowMs = 100)
         assertEquals(RtcPathPolicy.Path.WEBSOCKET, policy.path(nowMs = 200))
-        policy.onDataChannelOpen(nowMs = 300)                                 // arrives too late
+        policy.onDataChannelOpen(nowMs = 300)                            // arrives too late
         assertEquals(RtcPathPolicy.Path.WEBSOCKET, policy.path(nowMs = 400))
         assertTrue(policy.dataChannelOpen)
+    }
+
+    @Test
+    fun noCarrierUsesTheRelayAtOnce() {
+        val client = RtcPathPolicy(RtcPathPolicy.Role.CLIENT, deadlineMs = 4_000)
+        client.onPeerJoined(nowMs = 0)
+        client.noCarrier()
+        assertEquals(RtcPathPolicy.Path.WEBSOCKET, client.path(nowMs = 10))
+        assertTrue(client.dataChannelFailed)
+
+        val gateway = RtcPathPolicy(RtcPathPolicy.Role.GATEWAY, deadlineMs = 4_000)
+        gateway.onPeerJoined(nowMs = 0)
+        gateway.noCarrier()
+        assertEquals(RtcSignal.Path.WEBSOCKET, gateway.announcement(nowMs = 10))
     }
 
     @Test

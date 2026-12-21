@@ -144,6 +144,16 @@ public struct RtcPathPolicy: Sendable {
         }
     }
 
+    /// This side has no carrier at all — no framework in this build, no TURN credentials — so the
+    /// session uses the relay at once, without waiting for the deadline.
+    public mutating func noCarrier() {
+        guard startedAt != nil else { return }
+        dataChannelFailed = true
+        dataChannelOpen = false
+        decided = .webSocket
+        if role == .gateway { announced = false }
+    }
+
     /// The gateway's `use` announcement; a client applies it, a gateway ignores it.
     public mutating func onDecision(_ path: RtcSignal.Path) {
         guard role == .client else { return }

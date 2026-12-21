@@ -168,6 +168,18 @@ class RtcPathPolicy(
         }
     }
 
+    /**
+     * This side has no carrier at all — no stack in this build, no TURN credentials — so a data
+     * channel cannot exist and the session uses the relay at once, without waiting for the deadline.
+     */
+    fun noCarrier() {
+        if (startedAt == null) return
+        dataChannelFailed = true
+        dataChannelOpen = false
+        decided = Path.WEBSOCKET
+        if (role == Role.GATEWAY) announced = false
+    }
+
     /** The gateway's `use` announcement, applied only by the client (a gateway never obeys its peer). */
     fun onDecision(path: RtcSignal.Path) {
         if (role != Role.CLIENT) return

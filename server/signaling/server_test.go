@@ -567,6 +567,8 @@ func TestRtcSignalingIsRelayedOpaqueAndNeverStored(t *testing.T) {
 	expectEvent(t, gateway, "hello")
 	client := env.dial(env.mustJoin(room, secret, "client"))
 	expectEvent(t, client, "hello")
+	// Both sides learn the room is complete before any signaling frame is relayed.
+	expectPeer(t, client, "joined")
 	expectPeer(t, gateway, "joined")
 
 	// The exact shapes of tether-rtc/1 (protocol/REMOTE.md §6): an offer, a candidate, the

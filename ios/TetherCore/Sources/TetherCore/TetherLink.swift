@@ -1233,6 +1233,9 @@ extension TetherLink {
             }
         } else {
             self.log("remote: no WebRTC carrier in this app; using the relay")
+            remotePathPolicy.noCarrier()
+            deliverRemotePath()
+            return
         }
         let deadline = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -1275,7 +1278,7 @@ extension TetherLink {
         remoteCarrier = nil
         if remotePath == .dataChannel {
             resetSession(reason: "webrtc lost")
-            remotePath = .websocket
+            remotePath = .webSocket
             remotePathName = "ws"
             remoteStatus = "ws"
             if isPaired, remoteSocketOpen { openTransport("remote") }

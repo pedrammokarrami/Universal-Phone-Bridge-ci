@@ -1,9 +1,11 @@
 package app.tether.link
 
-import app.tether.core.remote.RemoteEventimport app.tether.core.remote.RemotePairing
+import app.tether.core.remote.RemoteEvent
+import app.tether.core.remote.RemotePairing
 import app.tether.core.remote.RtcPathPolicy
 import app.tether.core.remote.RtcSignal
-import okhttp3.OkHttpClientimport okhttp3.Request
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -329,7 +331,7 @@ class RemoteGateway(
         val ice = if (factory != null && cfg != null) turnServers(cfg) else null
         if (factory == null || ice.isNullOrEmpty()) {
             log("remote: no WebRTC carrier (${if (factory == null) "this build" else "no TURN credentials"}); using the relay")
-            pathPolicy.onDataChannelFailed(now())
+            pathPolicy.noCarrier()
             deliverChosen(expected, webSocket, RtcPathPolicy.Path.WEBSOCKET)
             return
         }
@@ -373,8 +375,8 @@ class RemoteGateway(
             ),
         )
         if (carrier == null) {
-            log("remote: no WebRTC carrier (${if (ice.isNullOrEmpty()) "no TURN credentials" else "stack unavailable"}); using the relay")
-            pathPolicy.onDataChannelFailed(now())
+            log("remote: the WebRTC stack is unavailable; using the relay")
+            pathPolicy.noCarrier()
             deliverChosen(expected, webSocket, RtcPathPolicy.Path.WEBSOCKET)
             return
         }
