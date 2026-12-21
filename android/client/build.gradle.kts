@@ -74,5 +74,5 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")   // reading the pairing QR code
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
-    testImplementation("org.json:json:20260814")
+    testImplementation("org.json:json:20261213")
 }
