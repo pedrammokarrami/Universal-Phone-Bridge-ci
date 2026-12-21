@@ -173,9 +173,7 @@ class ClientLink(
         if (bleAllowed()) ble.start()
         synchronized(lock) {
             stopped = false
-            if (ticker == null) {
-                ticker = scheduler.scheduleWithFixedDelay({ tick() }, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS)
-            }
+            ensureTicker()
         }
         scheduler.execute { tickLocked() }
     }
@@ -238,11 +236,12 @@ class ClientLink(
      * the remote link starts at once (the QR code was scanned away from Bluetooth); a local pairing clears any room.
      */
     fun pair(code: PairingCode, remote: RemotePairing? = null) {
-        val relay = remote?.let { RemotePairing.normalizeRelay(it.relay) }?.takeIf {
-            RemotePairing.validRoom(remote.room) && RemotePairing.validSecret(remote.secret)
+        val remoteRoom = remote
+        val relay = remoteRoom?.let { r ->
+            RemotePairing.normalizeRelay(r.relay)?.takeIf { RemotePairing.validRoom(r.room) && RemotePairing.validSecret(r.secret) }
         }
-        if (remote != null && relay != null) {
-            settings.save(RemoteSettings.Config(relay, remote.room, remote.secret, 0))
+        if (remoteRoom != null && relay != null) {
+            settings.save(RemoteSettings.Config(relay, remoteRoom.room, remoteRoom.secret, 0))
             identity.pendingToken = code.token
             identity.peerKey = code.peripheralKey
             identity.peerName = code.deviceName
@@ -253,6 +252,7 @@ class ClientLink(
                     policy.onLocal(up = false, nowMs = now())
                     policy.onRemoteAvailable(true)
                     stopped = false
+                    ensureTicker()
                 }
                 remote.restart()
             }
@@ -283,12 +283,21 @@ class ClientLink(
         identity.peerName = null
         identity.lastAddress = null
         remote.stop()
-        scheduler.execute { synchronized(lock) { policy = TransportPolicy() } }
         synchronized(lock) {
+            stopped = true
+            ticker?.cancel(false); ticker = null
+            policy = TransportPolicy()
             localUp = false
             localTransport = "none"
             switchTo(Side.NONE)
             publish()
+        }
+    }
+
+    /** Starts the local-first ticker once (a stopped link has none: the scheduler keeps running for the remote). */
+    private fun ensureTicker() {
+        if (ticker == null) {
+            ticker = scheduler.scheduleWithFixedDelay({ tick() }, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS)
         }
     }
 

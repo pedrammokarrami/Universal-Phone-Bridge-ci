@@ -16,8 +16,10 @@ import app.tether.core.remote.RtcSignal
 import app.tether.remote.CarrierCallbacks
 import app.tether.remote.CarrierFactory
 import app.tether.remote.IceServerConfig
+import app.tether.remote.RemoteApi
 import app.tether.remote.RemoteCarrier
 import app.tether.remote.RemoteSettings
+import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -35,6 +37,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.KeyPair
+import java.net.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -119,7 +122,9 @@ class RemoteClientTest {
             pairingDone = pairingDone,
             expiryChanged = expiry,
             events = remoteEvents,
+            api = RemoteApi(OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build()),
             carriers = carriers,
+            socketClient = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build(),
             now = now,
         )
     }
