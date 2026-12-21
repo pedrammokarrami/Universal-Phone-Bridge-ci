@@ -221,6 +221,76 @@ final class RemoteTests: XCTestCase {
         XCTAssertNil(RemoteHTTP.parseError(Data("{}".utf8)))
     }
 
+    func testRtcSignalRoundTripAndLimits() throws {
+        let sdp = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        let text = try XCTUnwrap(RtcSignal(kind: .offer, sdp: sdp).encode())
+        let parsed = try XCTUnwrap(RtcSignal.parse(text))
+        XCTAssertEqual(parsed.kind, .offer)
+        XCTAssertEqual(parsed.sdp, sdp)
+        XCTAssertTrue(text.contains("\"rtc\""))
+        XCTAssertNil(RtcSignal(kind: .offer).encode())                        // no sdp
+        XCTAssertNil(RtcSignal(kind: .ice, candidate: String(repeating: "x", count: RtcSignal.maxCandidate + 1)).encode())
+        XCTAssertNil(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"use\",\"path\":\"carrier-pigeon\"}"))
+        XCTAssertNotNil(RtcSignal.parse(try XCTUnwrap(RtcSignal(kind: .use, path: .dataChannel).encode())))
+        XCTAssertEqual(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"use\",\"path\":\"ws\"}")?.path, .webSocket)
+
+        // Foreign, versioned and oversized frames are refused: the server relays them verbatim.
+        XCTAssertNil(RtcSignal.parse("{\"t\":\"rtc\",\"kind\":\"offer\",\"sdp\":\"x\"}"))
+        XCTAssertNil(RtcSignal.parse("{\"t\":\"rtc\",\"v\":2,\"kind\":\"offer\",\"sdp\":\"x\"}"))
+        XCTAssertNil(RtcSignal.parse("{\"t\":\"peer\",\"state\":\"joined\"}"))
+        XCTAssertNil(RtcSignal.parse("not json"))
+        XCTAssertNil(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"offer\",\"sdp\":\"" +
+            String(repeating: "x", count: RtcSignal.maxSDP) + "\"}"))
+    }
+
+    func testRtcPathPolicyGatewayAndClient() {
+        var gateway = RtcPathPolicy(role: .gateway, deadlineMs: 4_000)
+        XCTAssertEqual(gateway.path(nowMs: 0), .webSocket)                    // no session at all
+        gateway.onPeerJoined(nowMs: 1_000)
+        XCTAssertEqual(gateway.path(nowMs: 2_000), .pending)
+        XCTAssertNil(gateway.announcement(nowMs: 2_000))
+        gateway.onDataChannelOpen(nowMs: 1_800)
+        XCTAssertEqual(gateway.path(nowMs: 1_900), .dataChannel)
+        XCTAssertEqual(gateway.announcement(nowMs: 1_900), .dataChannel)
+        XCTAssertNil(gateway.announcement(nowMs: 2_000))                      // announced once
+
+        var timeout = RtcPathPolicy(role: .gateway, deadlineMs: 4_000)
+        timeout.onPeerJoined(nowMs: 0)
+        XCTAssertEqual(timeout.path(nowMs: 3_999), .pending)
+        XCTAssertEqual(timeout.announcement(nowMs: 4_000), .webSocket)
+
+        var failed = RtcPathPolicy(role: .gateway, deadlineMs: 4_000)
+        failed.onPeerJoined(nowMs: 0)
+        failed.onDataChannelFailed(nowMs: 500)
+        XCTAssertEqual(failed.path(nowMs: 600), .webSocket)
+        XCTAssertEqual(failed.announcement(nowMs: 600), .webSocket)
+        XCTAssertTrue(failed.dataChannelFailed)
+
+        var client = RtcPathPolicy(role: .client, deadlineMs: 4_000)
+        client.onPeerJoined(nowMs: 0)
+        client.onDataChannelOpen(nowMs: 700)
+        XCTAssertEqual(client.path(nowMs: 900), .pending)                     // waits for the gateway
+        XCTAssertNil(client.announcement(nowMs: 900))                         // a client never announces
+        client.onDecision(.dataChannel)
+        XCTAssertEqual(client.path(nowMs: 1_000), .dataChannel)
+
+        var late = RtcPathPolicy(role: .client, deadlineMs: 4_000)
+        late.onPeerJoined(nowMs: 0)
+        XCTAssertEqual(late.path(nowMs: 4_000), .webSocket)
+        late.onDecision(.dataChannel)                                        // too late to move the session
+        XCTAssertEqual(late.path(nowMs: 4_100), .webSocket)
+
+        var again = RtcPathPolicy(role: .gateway, deadlineMs: 4_000)
+        again.onPeerJoined(nowMs: 0)
+        again.onDataChannelFailed(nowMs: 100)
+        XCTAssertEqual(again.path(nowMs: 200), .webSocket)
+        again.onPeerJoined(nowMs: 60_000)
+        XCTAssertEqual(again.path(nowMs: 60_100), .pending)
+        XCTAssertFalse(again.dataChannelFailed)
+        again.reset()
+        XCTAssertEqual(again.path(nowMs: 60_200), .webSocket)
+    }
+
     func testUnavailableRemoteAndRepeatedEvents() {
         var policy = TransportPolicy()
         policy.onLocal(up: false, nowMs: 0)

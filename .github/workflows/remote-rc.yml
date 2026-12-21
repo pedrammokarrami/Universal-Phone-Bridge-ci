@@ -1,0 +1,134 @@
+name: Remote release candidate
+
+# The artifacts a remote-bridge release candidate needs, built from this branch alone:
+#   * Android: a release APK. Signed with the project keystore when its secrets exist, otherwise
+#     with the throwaway CI key (the file name says which).
+#   * Apple: an unsigned .ipa, packaged exactly as `release.yml` does (sideload with SideStore,
+#     AltStore or Sideloadly and your own Apple ID). A store-signed IPA needs the owner's signing
+#     identity, which CI does not have, so none is faked here.
+# Both are uploaded to the run with the commit in the name, plus the certificate and checksum.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/remote-app-integration]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: remote-rc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-release:
+    name: Android release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Read the release key when the repository has one
+        id: key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TETHER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.TETHER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.TETHER_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.TETHER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] \
+             && [ -n "${KEY_PASSWORD:-}" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "tether.signing.storeFile=$RUNNER_TEMP/release.jks"
+              echo "tether.signing.storePassword=$KEYSTORE_PASSWORD"
+              echo "tether.signing.keyAlias=$KEY_ALIAS"
+              echo "tether.signing.keyPassword=$KEY_PASSWORD"
+            } >> android/local.properties
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+            echo "signed=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "suffix=-debug-signed" >> "$GITHUB_OUTPUT"
+            echo "signed=no" >> "$GITHUB_OUTPUT"
+            echo "::warning::no release key in the repository secrets: the APK is signed with a throw-away debug key"
+          fi
+
+      - name: Remote tests, then the release build
+        working-directory: android
+        run: >-
+          ./gradlew --console=plain
+          :core:testDebugUnitTest :app:testDebugUnitTest
+          :app:assembleRelease
+      - name: Name the APK after its commit, and say how it is signed
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$apk"
+          name="Tether-remote-${{ github.sha }}-${{ steps.key.outputs.suffix || 'signed' }}.apk"
+          cp "$apk" "dist/$name"
+          keytool -printcert -jarfile "$apk" > "dist/certificate-${{ github.sha }}.txt" 2>/dev/null || true
+          if [ "${{ steps.key.outputs.signed }}" = "yes" ]; then
+            echo "Signed with the project release keystore." > "dist/SIGNING-${{ github.sha }}.txt"
+          else
+            echo "Signed with the CI debug key: installable for testing, NOT a store release." > "dist/SIGNING-${{ github.sha }}.txt"
+          fi
+          sha256sum "dist/$name" | tee "dist/sha256-${{ github.sha }}.txt"
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-release-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  apple-release:
+    name: Apple unsigned IPA (sideload)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Newest Xcode
+        run: |
+          x=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+      - name: XcodeGen
+        run: brew install xcodegen && cd ios && xcodegen generate --quiet
+      - name: The WebRTC carrier resolves
+        working-directory: ios
+        run: xcodebuild -resolvePackageDependencies -project Tether.xcodeproj -scheme Tether
+      - name: iPhone app (Release, unsigned)
+        working-directory: ios
+        run: >
+          xcodebuild -project Tether.xcodeproj -scheme Tether -configuration Release
+          -destination 'generic/platform=iOS' -derivedDataPath build-release -skipMacroValidation
+          CODE_SIGNING_ALLOWED=NO build -quiet
+      - name: Package the unsigned IPA
+        run: |
+          set -euo pipefail
+          app=$(find ios/build-release/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist"
+          # The WebRTC framework must be inside the app, or a device build would fail to start.
+          test -d "$app/Frameworks/WebRTC.framework"
+          mkdir -p work/Payload dist
+          cp -R "$app" work/Payload/
+          (cd work && zip -qry "../dist/Tether-remote-${{ github.sha }}-unsigned.ipa" Payload)
+          {
+            echo "Unsigned IPA: sideload it with SideStore, AltStore or Sideloadly and your own Apple ID."
+            echo "A store-signed IPA needs the owner's signing identity and provisioning profile."
+            echo "Commit: ${{ github.sha }}"
+          } > dist/IPA-${{ github.sha }}.txt
+          sha256sum "dist/Tether-remote-${{ github.sha }}-unsigned.ipa" | tee dist/sha256-${{ github.sha }}.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apple-release-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

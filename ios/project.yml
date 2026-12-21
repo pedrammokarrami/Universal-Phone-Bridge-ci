@@ -21,6 +21,12 @@ packages:
   Perception:
     url: https://github.com/pointfreeco/swift-perception
     from: 2.0.9
+  # The remote carrier's WebRTC stack (protocol/REMOTE.md §6): one ordered data channel, DTLS over SCTP.
+  # A binary xcframework from the WebRTC project's own build; the carrier code is behind
+  # `#if canImport(WebRTC)`, so the app still builds (on the WebSocket relay) if this is removed.
+  WebRTC:
+    url: https://github.com/stasel/WebRTC
+    exactVersion: 159.0.0
 targets:
   Tether:
     type: application
@@ -32,6 +38,9 @@ targets:
         product: TetherCore
       - package: Perception
         product: Perception
+      - package: WebRTC
+        product: WebRTC
+        embed: true
     configFiles:
       Debug: Config/Tether.xcconfig
       Release: Config/Tether.xcconfig

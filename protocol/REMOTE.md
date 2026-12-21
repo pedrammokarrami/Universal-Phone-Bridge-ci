@@ -191,19 +191,73 @@ from the `call.state` messages exactly as in local mode; audio frames travel in 
 the same carrier (WebRTC Media Track when the WebRTC carrier is negotiated, otherwise the opaque
 WebSocket relay; both are E2E-sealed).
 
-## 6. WebRTC carrier
+## 6. WebRTC carrier (`tether-rtc/1`)
 
-Where both clients negotiate WebRTC (signaling relayed as text frames, §3.1):
+Where both peers negotiate WebRTC, the **same** sealed Tether record stream travels over a WebRTC
+carrier instead of the WebSocket relay. The signaling server only forwards the text frames below
+byte-for-byte (§3.1): it never parses, rewrites or stores SDP, ICE candidates or decisions.
 
-- Data: one ordered, reliable WebRTC DataChannel carries the same binary Tether record frames;
-  control messages may share it.
-- Voice: Opus call audio travels on a WebRTC Media Track (DTLS-SRTP), not on the DataChannel.
-  Tether's sealed audio records still protect the frames end-to-end on top of DTLS-SRTP.
-- ICE: the server relays SDP/ICE text; clients fetch TURN credentials from `/v1/turn` and use
-  `iceTransportPolicy: "relay"` when direct connectivity fails.
-- TURN sees only DTLS/STUN traffic and relayed packets; it never holds Tether keys.
-- If WebRTC negotiation fails or is unsupported, the same sealed Tether records continue over the
-  WebSocket relay (§3.1); no SMS/call feature changes and nothing is lost.
+### 6.1 Signaling messages
+
+One JSON text frame per message, relayed on the room's existing WebSocket:
+
+| `kind` | Direction | Fields | Meaning |
+| --- | --- | --- | --- |
+| `offer` | gateway → client | `sdp` | The offer; the gateway also creates the data channel with it. |
+| `answer` | client → gateway | `sdp` | The answer. |
+| `ice` | both | `candidate`, `mid`, `mline` | One trickled ICE candidate. |
+| `use` | gateway → client | `path` (`dc`\|`ws`) | The carrier both sides use for this session. |
+| `bye` | both | — | The sender leaves this carrier. |
+
+Every message carries `"t":"rtc"` and `"v":1`. Limits: `sdp` ≤ 12,000 characters, `candidate` ≤ 512,
+`mid` ≤ 32, and the whole frame under the 16 KiB text limit (a larger frame closes the socket, so an
+oversized signal is refused before it is sent). Anything else — another `v`, an unknown `kind`, a
+foreign `t` — is ignored: a malformed signal never changes a session.
+
+### 6.2 Path decision
+
+The carriers are not interchangeable in the middle of a session: sealed records carry a strict
+counter, so a different pipe means a new Tether HELLO. Both sides therefore agree **once**:
+
+1. On `peer joined` the gateway fetches `POST /v1/turn` and offers; the client answers. Neither
+   opens a Tether session yet.
+2. When the data channel opens, the gateway announces `{"kind":"use","path":"dc"}`. Both sides then
+   deliver the record stream on the channel.
+3. If the channel does not open within 4,000 ms, or the stack fails, the gateway announces
+   `{"kind":"use","path":"ws"}` (or simply lets the deadline pass) and both use the WebSocket relay.
+4. A client that receives no `use` before the deadline uses the relay. A `use` that arrives after
+   the deadline cannot move a session that already started: it is ignored, so the two sides can
+   never end up on different pipes.
+5. A data channel lost mid-session ends that Tether session only: the client resets it and starts a
+   new HELLO on the relay, which is always still open.
+
+The data channel is ordered and reliable (`SCTP`, `DTLS`), one Tether record per binary message,
+exactly like the relay's binary frames. `packets = false`, `label = "webrtc"`.
+
+### 6.3 ICE, TURN and NAT
+
+- ICE servers come only from `POST /v1/turn` (coturn's REST credentials, §2). No server, URL or
+  credential is compiled into the apps.
+- `iceTransportPolicy` is `all` first; a network that only permits relayed traffic still works
+  through coturn, which sees DTLS/STUN packets and never a Tether key or a plaintext record.
+- A network change (Wi-Fi ↔ mobile data, a new NAT) triggers an ICE restart on the live channel.
+  If that does not recover, the session falls back to the relay by rule 5.
+- Credentials expire after `TURN_TTL_SECONDS`; a negotiation or ICE restart after that fetches a
+  fresh answer, so a long-lived room does not need a restart.
+
+### 6.4 Voice
+
+Call audio already travels as Tether audio records (Opus or G.711) inside the sealed stream, so it
+moves to the data channel with everything else and needs no second path. The apps create **no
+WebRTC audio track**: doing so would require `RECORD_AUDIO`, and Tether captures and injects call
+audio through its privileged helper rather than in-process, so a media track would add a second,
+permission-heavy audio route next to the one the telephony bridge uses. DTLS-SRTP would also add
+nothing to confidentiality here: Tether's AES-256-GCM records already protect the audio end to end,
+above both carriers.
+
+If WebRTC negotiation fails or is unsupported, the same sealed records continue over the WebSocket
+relay (§3.1); no SMS, call or audio feature changes and nothing is lost.
+
 
 ## 7. Security notes
 

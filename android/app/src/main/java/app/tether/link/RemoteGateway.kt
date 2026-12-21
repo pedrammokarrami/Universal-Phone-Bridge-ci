@@ -1,9 +1,9 @@
 package app.tether.link
 
-import app.tether.core.remote.RemoteEvent
-import app.tether.core.remote.RemotePairing
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import app.tether.core.remote.RemoteEventimport app.tether.core.remote.RemotePairing
+import app.tether.core.remote.RtcPathPolicy
+import app.tether.core.remote.RtcSignal
+import okhttp3.OkHttpClientimport okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -17,7 +17,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * The byte pipe of one remote iPhone session: one Tether record per binary WebSocket frame, in order.
+ * The byte pipe of one remote session over the WebSocket relay: one Tether record per binary frame, in order.
  * It is the same contract as [L2capTransport] (Transport), so the Tether handshake, sealed records,
  * SMS, calls and call audio above it do not know it is remote.
  */
@@ -70,10 +70,21 @@ class RemoteTransport internal constructor(
 }
 
 /**
- * The Android gateway's remote link (protocol/REMOTE.md §4). It keeps one WebSocket to the signaling
- * server as the gateway of the configured room, and opens a new [RemoteTransport] for each iPhone
- * session the server reports (peer joined). The server relays bytes only; the Tether handshake and its
- * AES-256-GCM records run above it, so no content is ever readable by the server or TURN.
+ * The Android gateway's remote link (protocol/REMOTE.md §4).
+ *
+ * It keeps one WebSocket to the signaling server as the gateway of the configured room — the
+ * signaling channel and the fallback carrier — and opens one Transport per iPhone session the
+ * server reports (`peer joined`):
+ *
+ * 1. it offers a WebRTC data channel (`tether-rtc/1`, §6) and, once the channel is open, decides
+ *    that this session uses it (`use dc`);
+ * 2. if the channel does not open within [PATH_DEADLINE_MS], or the stack fails, the session
+ *    stays on the WebSocket relay and the client is told so (`use ws`);
+ * 3. on a network change it restarts ICE on a live channel, and a channel lost mid-session ends
+ *    only that Tether session: a new HELLO follows on the relay.
+ *
+ * The server and TURN relay bytes only; the Tether handshake and its AES-256-GCM records run
+ * above every carrier, so neither can read or forge a record.
  */
 class RemoteGateway(
     private val deliverTransport: (Transport) -> Unit,
@@ -84,16 +95,27 @@ class RemoteGateway(
     private val scheduler: ScheduledExecutorService = defaultScheduler(),
     private val random: Random = Random(),
     private val log: (String) -> Unit = {},
+    /** The WebRTC stack, or null on a build/device without one: the session then stays on the relay. */
+    private val carriers: CarrierFactory? = null,
+    private val now: () -> Long = { System.currentTimeMillis() },
 ) {
     @Volatile var state: String = "off"; private set
     @Volatile var lastError: String? = null; private set
     @Volatile var peerName: String? = null; private set
+    /** The carrier this session's records use: `webrtc`, `ws`, or `none` between sessions. */
+    @Volatile var path: String = "none"; private set
+    /** The WebRTC stack's own state, for the Link screen and the link log. */
+    @Volatile var rtcState: String = "idle"; private set
 
     private val lock = Any()
     @Volatile private var running = false
     @Volatile private var token = 0
     private var socket: WebSocket? = null
-    private var transport: RemoteTransport? = null
+    private var transport: Transport? = null
+    private var deliveredPath: RtcPathPolicy.Path? = null
+    private var pathPolicy = RtcPathPolicy(RtcPathPolicy.Role.GATEWAY)
+    private var rtc: RemoteCarrier? = null
+    private var deadline: ScheduledFuture<*>? = null
     private var reconnect: ScheduledFuture<*>? = null
     private var attempts = 0
 
@@ -118,21 +140,29 @@ class RemoteGateway(
     /** Stops the gateway, closes the current session and the WebSocket. Idempotent. */
     fun stop() {
         var oldSocket: WebSocket? = null
-        var oldTransport: RemoteTransport? = null
+        var oldTransport: Transport? = null
+        var oldRtc: RemoteCarrier? = null
         synchronized(lock) {
-            if (!running && socket == null && transport == null) {
+            if (!running && socket == null && transport == null && rtc == null) {
                 state = "off"
                 return
             }
             running = false
             token += 1
             reconnect?.cancel(false); reconnect = null
+            deadline?.cancel(false); deadline = null
             oldSocket = socket; socket = null
             oldTransport = transport; transport = null
+            oldRtc = rtc; rtc = null
+            deliveredPath = null
+            pathPolicy.reset()
             state = "off"
+            path = "none"
+            rtcState = "idle"
             lastError = null
             peerName = null
         }
+        runCatching { oldRtc?.close() }
         runCatching { oldSocket?.close(1000, "stopped") }
         runCatching { oldTransport?.close() }
     }
@@ -143,31 +173,41 @@ class RemoteGateway(
         start()
     }
 
-    /** Network came back or changed: reconnect at once unless a session is live. */
+    /** Network came back or changed: renegotiate a live channel, or reconnect at once otherwise. */
     fun networkChanged(available: Boolean) {
         if (!running) return
         if (!available) {
             lastError = "No network"
             return
         }
-        if (state == "linked") return
+        if (state == "linked") {
+            rtc?.restartIce()
+            return
+        }
         reconnectNow()
     }
 
     /** Reconnects now, replacing a ticket and a half-open socket (network change, app opened). */
     fun reconnectNow() {
         var oldSocket: WebSocket? = null
-        var oldTransport: RemoteTransport? = null
+        var oldTransport: Transport? = null
+        var oldRtc: RemoteCarrier? = null
         val t = synchronized(lock) {
             if (!running) return
             token += 1
             attempts = 0
             reconnect?.cancel(false); reconnect = null
+            deadline?.cancel(false); deadline = null
             oldSocket = socket; socket = null
             oldTransport = transport; transport = null
+            oldRtc = rtc; rtc = null
+            deliveredPath = null
+            pathPolicy.reset()
+            path = "none"
             state = "connecting"
             token
         }
+        runCatching { oldRtc?.close() }
         runCatching { oldSocket?.cancel() }
         runCatching { oldTransport?.close() }
         connect(t)
@@ -219,7 +259,7 @@ class RemoteGateway(
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 scheduler.execute {
                     if (!isCurrent(expected)) return@execute
-                    transport?.deliver(bytes.toByteArray())
+                    (transport as? RemoteTransport)?.deliver(bytes.toByteArray())
                 }
             }
 
@@ -231,7 +271,7 @@ class RemoteGateway(
                 scheduler.execute {
                     if (!isCurrent(expected)) return@execute
                     clearSocket(webSocket)
-                    closeTransport()
+                    endSession()
                     scheduleReconnect(expected, "connection closed ($code)")
                 }
             }
@@ -241,7 +281,7 @@ class RemoteGateway(
                 scheduler.execute {
                     if (!isCurrent(expected)) return@execute
                     clearSocket(webSocket)
-                    closeTransport()
+                    endSession()
                     scheduleReconnect(expected, detail)
                 }
             }
@@ -257,9 +297,9 @@ class RemoteGateway(
         when (val event = RemoteEvent.parse(text)) {
             is RemoteEvent.Hello -> if (state != "linked") state = "waiting"
             is RemoteEvent.Peer -> when (event.state) {
-                "joined" -> startTransport(expected, webSocket)
+                "joined" -> beginSession(expected, webSocket)
                 "left" -> {
-                    closeTransport()
+                    endSession()
                     if (isCurrent(expected)) state = "waiting"
                 }
                 "replaced" -> Unit
@@ -267,34 +307,163 @@ class RemoteGateway(
             is RemoteEvent.Wake -> {
                 if (event.pushed) log("remote: wake push sent") else event.reason?.let { log("remote: wake not sent: $it") }
             }
-            else -> Unit // opaque text relayed from the iPhone (WebRTC signaling, extensions)
+            // WebRTC signaling (SDP, ICE) and the path decision are relayed verbatim by the server.
+            is RemoteEvent.Opaque -> RtcSignal.parse(event.text)?.let { rtc?.accept(it) }
+            else -> Unit
         }
     }
 
-    private fun startTransport(expected: Int, webSocket: WebSocket) {
-        closeTransport()
+    /**
+     * One iPhone session starts: offer the data channel and let the path policy decide the carrier.
+     * The WebSocket stays open as the signaling channel and as the fallback for the whole session.
+     */
+    private fun beginSession(expected: Int, webSocket: WebSocket) {
+        endSession()
+        if (!isCurrent(expected)) return
+        pathPolicy.onPeerJoined(now())
+        state = "connecting"
+        rtcState = "starting"
+        val cfg = config()
+        // Only ask for TURN credentials when this build can actually use WebRTC.
+        val factory = carriers
+        val ice = if (factory != null && cfg != null) turnServers(cfg) else null
+        if (factory == null || ice.isNullOrEmpty()) {
+            log("remote: no WebRTC carrier (${if (factory == null) "this build" else "no TURN credentials"}); using the relay")
+            pathPolicy.onDataChannelFailed(now())
+            deliverChosen(expected, webSocket, RtcPathPolicy.Path.WEBSOCKET)
+            return
+        }
+        val carrier = factory.create(
+            CarrierCallbacks(
+                sendSignal = { text -> sendSignal(expected, webSocket, text) },
+                onOpen = {
+                    scheduler.execute {
+                        if (!isCurrent(expected)) return@execute
+                        pathPolicy.onDataChannelOpen(now())
+                        if (pathPolicy.path(now()) == RtcPathPolicy.Path.DATACHANNEL &&
+                            deliveredPath != RtcPathPolicy.Path.DATACHANNEL
+                        ) {
+                            deliverChosen(expected, webSocket, RtcPathPolicy.Path.DATACHANNEL)
+                        }
+                    }
+                },
+                onMessage = { bytes ->
+                    scheduler.execute { (transport as? RtcTransport)?.received(bytes) }
+                },
+                onClosed = { why ->
+                    scheduler.execute {
+                        if (!isCurrent(expected)) return@execute
+                        onCarrierLost(expected, webSocket, why)
+                    }
+                },
+                onFailed = { why ->
+                    scheduler.execute {
+                        if (!isCurrent(expected)) return@execute
+                        pathPolicy.onDataChannelFailed(now())
+                        log("remote: WebRTC failed: $why")
+                        if (deliveredPath != RtcPathPolicy.Path.WEBSOCKET) {
+                            deliverChosen(expected, webSocket, RtcPathPolicy.Path.WEBSOCKET)
+                        }
+                    }
+                },
+                onState = { s ->
+                    rtcState = s
+                    log("remote: $s")
+                },
+            ),
+        )
+        if (carrier == null) {
+            log("remote: no WebRTC carrier (${if (ice.isNullOrEmpty()) "no TURN credentials" else "stack unavailable"}); using the relay")
+            pathPolicy.onDataChannelFailed(now())
+            deliverChosen(expected, webSocket, RtcPathPolicy.Path.WEBSOCKET)
+            return
+        }
+        synchronized(lock) { rtc = carrier }
+        carrier.start(ice, offer = true)
+        deadline?.cancel(false)
+        deadline = scheduler.schedule({ onPathDeadline(expected, webSocket) }, PATH_DEADLINE_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun onPathDeadline(expected: Int, webSocket: WebSocket) {
+        if (!isCurrent(expected)) return
+        if (pathPolicy.path(now()) == RtcPathPolicy.Path.PENDING) {
+            log("remote: no data channel within $PATH_DEADLINE_MS ms; using the relay")
+            pathPolicy.onDataChannelFailed(now())
+        }
+        if (deliveredPath == null) deliverChosen(expected, webSocket, RtcPathPolicy.Path.WEBSOCKET)
+    }
+
+    /** The gateway's single decision for this session: tell the client, then deliver that Transport. */
+    private fun deliverChosen(expected: Int, webSocket: WebSocket, chosen: RtcPathPolicy.Path) {
+        if (!isCurrent(expected) || deliveredPath == chosen) return
+        pathPolicy.announcement(now())?.let { announced ->
+            val text = RtcSignal(RtcSignal.Kind.USE, path = announced).encode()
+            if (text != null) sendSignal(expected, webSocket, text)
+        }
         val room = config()?.room ?: return
-        val next = RemoteTransport(webSocket, "remote:$room", ::transportFinished)
+        val next: Transport = when (chosen) {
+            RtcPathPolicy.Path.DATACHANNEL -> {
+                val peer = rtc ?: return
+                RtcTransport(peer, "webrtc:$room") { transportFinished(it) }
+            }
+            else -> RemoteTransport(webSocket, "remote:$room") { transportFinished(it) }
+        }
         val accepted = synchronized(lock) {
             if (!running || token != expected) false else {
+                val old = transport
                 transport = next
+                deliveredPath = chosen
+                path = if (chosen == RtcPathPolicy.Path.DATACHANNEL) "webrtc" else "ws"
                 state = "linked"
                 lastError = null
+                deadline?.cancel(false); deadline = null
+                if (old != null && old !== next) runCatching { old.close() }
                 true
             }
         }
         if (!accepted) {
-            next.close()
+            runCatching { next.close() }
             return
         }
-        log("remote: iPhone session started")
+        log("remote: session over ${if (chosen == RtcPathPolicy.Path.DATACHANNEL) "the WebRTC data channel" else "the WebSocket relay"}")
         deliverTransport(next)
     }
 
-    private fun transportFinished(t: RemoteTransport) {
+    /** The data channel went away mid-session: end this Tether session and continue on the relay. */
+    private fun onCarrierLost(expected: Int, webSocket: WebSocket, why: String) {
+        log("remote: $why; falling back to the relay")
+        val wasDataChannel = deliveredPath == RtcPathPolicy.Path.DATACHANNEL
+        pathPolicy.onDataChannelFailed(now())
+        if (wasDataChannel) {
+            val old = synchronized(lock) {
+                val t = transport
+                transport = null
+                deliveredPath = null
+                t
+            }
+            runCatching { old?.close() }        // the Tether layer starts a new HELLO on the next pipe
+        }
+        if (deliveredPath == null) deliverChosen(expected, webSocket, RtcPathPolicy.Path.WEBSOCKET)
+    }
+
+    private fun sendSignal(expected: Int, webSocket: WebSocket, text: String): Boolean {
+        if (!isCurrent(expected)) return false
+        return runCatching { webSocket.send(text) }.getOrDefault(false)
+    }
+
+    private fun turnServers(cfg: RemoteSettings.Config): List<IceServerConfig>? = try {
+        TurnConfig.parse(api.turn(cfg.relay, cfg.room, cfg.secret)).ifEmpty { null }
+    } catch (e: Exception) {
+        log("remote: TURN credentials unavailable (${e.message}); using the relay")
+        null
+    }
+
+    private fun transportFinished(t: Transport) {
         val changed = synchronized(lock) {
             if (transport === t) {
                 transport = null
+                deliveredPath = null
+                path = "none"
                 if (running && state == "linked") state = "waiting"
                 true
             } else false
@@ -302,24 +471,26 @@ class RemoteGateway(
         if (changed) log("remote: session ended")
     }
 
-    private fun closeSocket(webSocket: WebSocket) {
-        clearSocket(webSocket)
-        runCatching { webSocket.close(1000, "closing") }
+    /** Closes this session's transport and its WebRTC peer; the WebSocket stays for the next client. */
+    private fun endSession() {
+        var oldTransport: Transport? = null
+        var oldRtc: RemoteCarrier? = null
+        synchronized(lock) {
+            deadline?.cancel(false); deadline = null
+            oldTransport = transport; transport = null
+            oldRtc = rtc; rtc = null
+            deliveredPath = null
+            path = "none"
+            rtcState = "idle"
+        }
+        runCatching { oldRtc?.close() }
+        runCatching { oldTransport?.close() }
     }
 
     private fun clearSocket(webSocket: WebSocket) {
         synchronized(lock) {
             if (socket === webSocket) socket = null
         }
-    }
-
-    private fun closeTransport() {
-        val old = synchronized(lock) {
-            val t = transport
-            transport = null
-            t
-        }
-        runCatching { old?.close() }
     }
 
     private fun scheduleReconnect(expected: Int, why: String) {
@@ -350,6 +521,9 @@ class RemoteGateway(
     }
 
     companion object {
+        /** How long the iPhone has to answer before the session goes to the WebSocket relay. */
+        const val PATH_DEADLINE_MS = 4_000L
+
         fun wsUrl(relay: String, path: String): String {
             val base = when {
                 relay.startsWith("https://", ignoreCase = true) -> "wss://" + relay.substring("https://".length)

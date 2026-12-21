@@ -256,7 +256,8 @@ class LinkService : Service() {
             .put("link", ble?.linkParams?.get(c.transport.address)).put("phy", ble?.linkPhy?.get(c.transport.address)) }))
         .put("paired", org.json.JSONArray(app.keys.centrals().map { it.name }))
         .put("remote", JSONObject().put("state", app.remote.state).put("error", app.remote.lastError ?: "")
-            .put("enabled", app.remoteSettings.load() != null).put("expiryMs", app.remoteSettings.load()?.expiresAtMs ?: 0))
+            .put("enabled", app.remoteSettings.load() != null).put("expiryMs", app.remoteSettings.load()?.expiresAtMs ?: 0)
+            .put("path", app.remote.path).put("rtc", app.remote.rtcState))
 
     /** Stops and starts the BLE peripheral (debug: after `l2cap on|off`). */
     fun restartBle() { ble?.stop(); ble?.start() }

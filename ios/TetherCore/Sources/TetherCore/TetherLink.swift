@@ -98,6 +98,14 @@ public final class TetherLink: NSObject {
     private var remotePolicy = TransportPolicy()
     /// Why remote last stopped or failed, for the Link screen (no content, only the connection state).
     public private(set) var remoteStatus: String = "off"
+    /// The carrier this session's records use: `webrtc`, `ws`, `none` between sessions.
+    public private(set) var remotePathName: String = "none"
+    /// The WebRTC carrier, when the app provides one (protocol/REMOTE.md §6); nil keeps the relay.
+    public var remoteCarrierFactory: (() -> RemoteDataCarrier?)?
+    private var remoteCarrier: RemoteDataCarrier?
+    private var remotePathPolicy = RtcPathPolicy(role: .client)
+    private var remotePath: RtcPathPolicy.Path = .pending
+    private var remotePathDeadline: DispatchWorkItem?
     /// The app tells the link whether any call is up (after every call change), so it never restarts the session to
     /// try L2CAP again during a call.
     public func setCallsUp(_ up: Bool) { queue.async {
@@ -1155,11 +1163,10 @@ extension TetherLink {
                 remotePeerReady = true
                 remoteWatchdog?.cancel(); remoteWatchdog = nil
                 remoteStatus = "handshaking"
-                if transport == "none", session == nil, handshake == nil {
-                    openTransport("remote")
-                }
+                if let cfg = remoteConfig { beginRemoteSession(cfg) }
             } else if peerState == "left" {
                 remotePeerReady = false
+                endRemoteSession()
                 if transport == "remote" {
                     resetSession(reason: "remote peer left")
                     remoteStatus = "waiting"
@@ -1167,11 +1174,145 @@ extension TetherLink {
                 }
                 if let task = remoteSocket { armRemotePeerWatchdog(for: task) }
             }
+        // WebRTC signaling (SDP, ICE) and the gateway's one path decision, relayed verbatim.
+        case .opaque(let signal):
+            guard let rtc = RtcSignal.parse(signal) else { return }
+            if rtc.kind == .use {
+                if let path = rtc.path { applyRemoteDecision(path) }
+            } else {
+                remoteCarrier?.accept(rtc)
+            }
         case .pong:
             break
         default:
             break
         }
+    }
+
+    /// Offers the data channel (if the app has a WebRTC carrier) and waits for the gateway's decision.
+    private func beginRemoteSession(_ cfg: RemoteConfig) {
+        endRemoteSession()
+        remotePathPolicy.onPeerJoined(nowMs: nowMs())
+        remotePath = .pending
+        remotePathName = "negotiating"
+        if let factory = remoteCarrierFactory, let carrier = factory() {
+            remoteCarrier = carrier
+            carrier.onSignal = { [weak self] text in self?.sendRemoteText(text) ?? false }
+            carrier.onOpen = { [weak self] in
+                guard let self else { return }
+                self.queue.async {
+                    self.remotePathPolicy.onDataChannelOpen(nowMs: self.nowMs())
+                    self.log("remote: data channel open, waiting for the gateway's decision")
+                }
+            }
+            carrier.onMessage = { [weak self] data in
+                guard let self else { return }
+                self.queue.async {
+                    self.remotePolicy.onTraffic(nowMs: self.nowMs())
+                    self.received(data)
+                }
+            }
+            carrier.onClosed = { [weak self] why in
+                guard let self else { return }
+                self.queue.async { self.remoteCarrierLost(why) }
+            }
+            carrier.onFailed = { [weak self] why in
+                guard let self else { return }
+                self.queue.async { self.remoteCarrierLost(why) }
+            }
+            carrier.onState = { [weak self] value in
+                guard let self else { return }
+                self.queue.async { self.log("remote: \(value)") }
+            }
+            fetchTurn(cfg) { [weak self] servers in
+                guard let self else { return }
+                self.queue.async {
+                    guard self.remoteCarrier === carrier else { return }
+                    carrier.start(iceServers: servers, offer: false)
+                }
+            }
+        } else {
+            self.log("remote: no WebRTC carrier in this app; using the relay")
+        }
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard self.remotePath == .pending else { return }
+            self.log("remote: the gateway did not decide in \(RemoteGatewayTiming.pathDeadlineMs) ms; using the relay")
+            self.remotePathPolicy.onDataChannelFailed(nowMs: self.nowMs())
+            self.deliverRemotePath()
+        }
+        remotePathDeadline = deadline
+        queue.asyncAfter(deadline: .now() + .milliseconds(Int(RemoteGatewayTiming.pathDeadlineMs)), execute: deadline)
+    }
+
+    /// The gateway's `use` decision: the session's records move to that carrier (once).
+    private func applyRemoteDecision(_ path: RtcSignal.Path) {
+        guard remotePath == .pending else { return }
+        remotePathPolicy.onDecision(path)
+        deliverRemotePath()
+    }
+
+    /// Opens the Tether session on the decided carrier and sends whatever is already buffered.
+    private func deliverRemotePath() {
+        remotePathDeadline?.cancel(); remotePathDeadline = nil
+        let decided = remotePathPolicy.path(nowMs: nowMs())
+        guard decided != .pending else { return }
+        remotePath = decided
+        remotePathName = decided == .dataChannel ? "webrtc" : "ws"
+        remoteStatus = remotePathName
+        log("remote: session over \(decided == .dataChannel ? "the WebRTC data channel" : "the WebSocket relay")")
+        if transport == "none", session == nil, handshake == nil {
+            openTransport("remote")
+        }
+        flushRemote()
+    }
+
+    /// The data channel went away: end this Tether session and continue on the relay it always has.
+    private func remoteCarrierLost(_ why: String) {
+        log("remote: \(why)")
+        remotePathPolicy.onDataChannelFailed(nowMs: nowMs())
+        remoteCarrier?.close()
+        remoteCarrier = nil
+        if remotePath == .dataChannel {
+            resetSession(reason: "webrtc lost")
+            remotePath = .websocket
+            remotePathName = "ws"
+            remoteStatus = "ws"
+            if isPaired, remoteSocketOpen { openTransport("remote") }
+        } else if remotePath == .pending {
+            deliverRemotePath()
+        }
+    }
+
+    private func endRemoteSession() {
+        remotePathDeadline?.cancel(); remotePathDeadline = nil
+        remoteCarrier?.close()
+        remoteCarrier = nil
+        remotePathPolicy.reset()
+        remotePath = .pending
+        remotePathName = "none"
+    }
+
+    /// Relays one signaling frame on the WebSocket (the server forwards text byte-for-byte).
+    private func sendRemoteText(_ text: String) -> Bool {
+        guard remoteSocketOpen, let task = remoteSocket else { return false }
+        task.send(.string(text)) { _ in }
+        return true
+    }
+
+    /// `POST /v1/turn`: short-lived TURN credentials; without them the relay carries the session.
+    private func fetchTurn(_ cfg: RemoteConfig, then: @escaping ([IceServerConfig]) -> Void) {
+        guard let url = URL(string: cfg.relay + "/v1/turn") else { return then([]) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = RemoteHTTP.secretBody(room: cfg.room, secret: cfg.secret)
+        request.timeoutInterval = 10
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(status), let data else { return then([]) }
+            then(TurnConfig.parse(data))
+        }.resume()
     }
 
     private func armRemotePeerWatchdog(for task: URLSessionWebSocketTask) {
@@ -1192,8 +1333,20 @@ extension TetherLink {
         queue.asyncAfter(deadline: .now() + 20, execute: item)
     }
 
-    /// Sends the buffered Tether record(s) as one binary WebSocket frame (records are written one at a time).
+    /// Sends the buffered Tether record(s) over the session's carrier: the data channel when the
+    /// gateway chose it, otherwise one binary WebSocket frame (records are written one at a time).
     private func flushRemote() {
+        if remotePath == .dataChannel, let carrier = remoteCarrier {
+            if outBuffer.isEmpty { return }
+            let chunk = outBuffer
+            outBuffer = Data()
+            audioBacklog = 0
+            remotePolicy.onTraffic(nowMs: nowMs())
+            if !carrier.send(chunk) {
+                remoteCarrierLost("the data channel refused a record")
+            }
+            return
+        }
         guard remoteSocketOpen, let task = remoteSocket else { return }
         if outBuffer.isEmpty { return }
         let chunk = outBuffer
@@ -1211,6 +1364,7 @@ extension TetherLink {
     }
 
     private func closeRemoteSocket() {
+        endRemoteSession()
         remoteWatchdog?.cancel(); remoteWatchdog = nil
         let task = remoteSocket
         remoteSocket = nil
@@ -1219,6 +1373,8 @@ extension TetherLink {
         remotePeerReady = false
         remoteURLSession?.invalidateAndCancel()
         remoteURLSession = nil
+        remotePath = .pending
+        remotePathName = "none"
         task?.cancel(with: .normalClosure, reason: nil)
     }
 
@@ -1228,6 +1384,7 @@ extension TetherLink {
         remoteSocketOpen = false
         remoteConnecting = false
         remotePeerReady = false
+        endRemoteSession()
         remoteWatchdog?.cancel(); remoteWatchdog = nil
         remoteURLSession?.invalidateAndCancel()
         remoteURLSession = nil

@@ -162,6 +162,9 @@ final class AppModel {
         extensionPort = LinkExtensionPort(link: link)
         link.delegate = LinkBridge.shared
         link.log = { msg in NSLog("[link] %@", msg); LinkJournal.shared.add(msg) }
+        // The remote carrier's WebRTC data channel (protocol/REMOTE.md §6). Built lazily, once per
+        // session; a build without the WebRTC framework returns nil and the session stays on the relay.
+        link.remoteCarrierFactory = { RemoteWebRTCFactory.make() }
         rebuildIndex()
         registerExtensions()
         #if DEBUG

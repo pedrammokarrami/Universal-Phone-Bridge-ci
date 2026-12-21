@@ -559,6 +559,67 @@ func TestRelayEventsNoBufferingAndNoContentStored(t *testing.T) {
 	expectEvent(t, second, "pong")
 }
 
+func TestRtcSignalingIsRelayedOpaqueAndNeverStored(t *testing.T) {
+	env := newTestEnv(t, nil, false)
+	room, secret := testPair(t)
+	env.mustRegister(room, secret, "Phone")
+	gateway := env.dial(env.mustJoin(room, secret, "gateway"))
+	expectEvent(t, gateway, "hello")
+	client := env.dial(env.mustJoin(room, secret, "client"))
+	expectEvent(t, client, "hello")
+	expectPeer(t, gateway, "joined")
+
+	// The exact shapes of tether-rtc/1 (protocol/REMOTE.md §6): an offer, a candidate, the
+	// gateway's one path decision. The server must not parse, rewrite or keep any of them.
+	offer := `{"kind":"offer","sdp":"v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n","t":"rtc","v":1}`
+	if err := gateway.WriteMessage(websocket.TextMessage, []byte(offer)); err != nil {
+		t.Fatal(err)
+	}
+	expectRawText(t, client, offer)
+
+	candidate := `{"candidate":"candidate:1 1 udp 2113937151 192.0.2.10 51234 typ host generation 0","kind":"ice","mid":"0","t":"rtc","v":1}`
+	if err := client.WriteMessage(websocket.TextMessage, []byte(candidate)); err != nil {
+		t.Fatal(err)
+	}
+	expectRawText(t, gateway, candidate)
+
+	answer := `{"kind":"answer","sdp":"v=0\r\ns=-\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n","t":"rtc","v":1}`
+	if err := client.WriteMessage(websocket.TextMessage, []byte(answer)); err != nil {
+		t.Fatal(err)
+	}
+	expectRawText(t, gateway, answer)
+
+	use := `{"kind":"use","path":"dc","t":"rtc","v":1}`
+	if err := gateway.WriteMessage(websocket.TextMessage, []byte(use)); err != nil {
+		t.Fatal(err)
+	}
+	expectRawText(t, client, use)
+
+	// A signaling frame at the text limit passes; one byte over it closes the socket with 1009.
+	limit := maxTextBytes
+	frame := `{"kind":"offer","sdp":"` + strings.Repeat("a", limit-30) + `","t":"rtc","v":1}`
+	if len(frame) > limit {
+		frame = frame[:limit]
+	}
+	if err := gateway.WriteMessage(websocket.TextMessage, []byte(frame)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := client.ReadMessage(); err != nil {
+		t.Fatalf("a signaling frame at the limit was refused: %v", err)
+	}
+
+	// Nothing of the negotiation is in the room store.
+	raw, err := os.ReadFile(env.cfg.DataFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"webrtc-datachannel", "candidate:1 1 udp", "192.0.2.10", "2113937151"} {
+		if strings.Contains(string(raw), marker) {
+			t.Fatalf("the store holds WebRTC signaling %q", marker)
+		}
+	}
+}
+
 func TestReplacingAPeerAndOversizeText(t *testing.T) {
 	env := newTestEnv(t, nil, false)
 	room, secret := testPair(t)

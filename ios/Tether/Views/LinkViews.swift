@@ -345,7 +345,13 @@ struct LinkView: View {
     private var remoteLine: String {
         switch model.linkState {
         case .connected(let t):
-            t == "remote" ? String(localized: "Connected over the internet") : String(localized: "Bluetooth is connected (remote standing by)")
+            if t == "remote" {
+                // The carrier the records actually use: the WebRTC data channel or the relay.
+                return model.link.remotePathName == "webrtc"
+                    ? String(localized: "Connected over the internet (WebRTC)")
+                    : String(localized: "Connected over the internet")
+            }
+            return String(localized: "Bluetooth is connected (remote standing by)")
         case .connecting, .handshaking: String(localized: "Connecting…")
         case .searching: String(localized: "Waiting for Bluetooth or the internet")
         default: String(localized: "Not connected")

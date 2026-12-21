@@ -47,6 +47,8 @@ class TetherApp : Application() {
             expiryChanged = { remoteSettings.updateExpiry(it) },
             api = remoteApi,
             log = { msg -> runCatching { app.tether.link.LinkLog.add(msg) } },
+            // The WebRTC data channel is offered to every client; a device without the stack keeps the relay.
+            carriers = app.tether.link.WebRtcCarrierFactory(this, remoteRtcExecutor),
         )
         // A boot, an update or any start: the alarm for the next scheduled text (alarms do not survive a reboot).
         runCatching { scheduled.arm() }
@@ -92,5 +94,11 @@ class TetherApp : Application() {
         const val CH_FIND = "find"
         /** Missed calls on the phone itself (Telecom leaves them to the default phone app: MissedCalls). */
         const val CH_MISSED = "missed"
+
+        /** One thread for the WebRTC stack: its callbacks and negotiation never touch the link's threads. */
+        private val remoteRtcExecutor: java.util.concurrent.ExecutorService =
+            java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+                Thread(r, "tether-rtc").apply { isDaemon = true }
+            }
     }
 }
