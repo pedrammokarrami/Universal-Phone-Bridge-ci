@@ -1,0 +1,115 @@
+name: Signed Android release (owner keystore)
+
+# Built by hand only (Actions › Run workflow) with the owner's keystore secrets:
+#   TETHER_KEYSTORE_BASE64, TETHER_KEYSTORE_PASSWORD, TETHER_KEY_ALIAS, TETHER_KEY_PASSWORD
+# No debug key is ever used here: when a secret is missing the job stops and says which one.
+# It does not deploy, publish to a store or merge anything.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TETHER_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
+
+concurrency:
+  group: signed-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-apk:
+    name: Store-signed release APKs (phone + client)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Require the owner's keystore secrets
+        id: key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TETHER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.TETHER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.TETHER_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.TETHER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "${KEYSTORE_BASE64:-}" ] || missing="$missing TETHER_KEYSTORE_BASE64"
+          [ -n "${KEYSTORE_PASSWORD:-}" ] || missing="$missing TETHER_KEYSTORE_PASSWORD"
+          [ -n "${KEY_ALIAS:-}" ] || missing="$missing TETHER_KEY_ALIAS"
+          [ -n "${KEY_PASSWORD:-}" ] || missing="$missing TETHER_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Owner keystore secrets are missing:$missing. This workflow builds store-release APKs with the owner's keystore and never falls back to a debug key."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          test -s "$RUNNER_TEMP/release.jks"
+          touch android/local.properties
+          {
+            echo "tether.signing.storeFile=$RUNNER_TEMP/release.jks"
+            echo "tether.signing.storePassword=$KEYSTORE_PASSWORD"
+            echo "tether.signing.keyAlias=$KEY_ALIAS"
+            echo "tether.signing.keyPassword=$KEY_PASSWORD"
+          } >> android/local.properties
+          keytool -list -v -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" \
+            | awk '/SHA256:/{print $2; exit}' | tr -d ':' | tr 'A-F' 'a-f' > "$RUNNER_TEMP/expected-fp.txt"
+          test -s "$RUNNER_TEMP/expected-fp.txt"
+
+      - name: Tests, then the store-signed release builds
+        working-directory: android
+        run: >-
+          ./gradlew --console=plain
+          :core:testDebugUnitTest :remote:testDebugUnitTest :client:testDebugUnitTest
+          :app:testDebugUnitTest
+          :app:assembleRelease :client:assembleRelease
+
+      - name: Verify both APKs are signed by the owner's certificate
+        run: |
+          set -euo pipefail
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          apksigner="$build_tools/apksigner"
+          test -x "$apksigner"
+          mkdir -p dist
+          want=$(cat "$RUNNER_TEMP/expected-fp.txt")
+          for apk in android/app/build/outputs/apk/release/app-release.apk android/client/build/outputs/apk/release/client-release.apk; do
+            test -f "$apk"
+            "$apksigner" verify --print-certs "$apk"
+            got=$("$apksigner" verify --print-certs "$apk" | awk '/SHA-256 digest/{print $NF; exit}' | tr -d ':' | tr 'A-F' 'a-f')
+            if [ "$got" != "$want" ]; then
+              echo "::error::$apk is not signed with the owner's keystore certificate (got $got, want $want)"
+              exit 1
+            fi
+            echo "$apk: SHA-256 certificate $got matches the owner's keystore"
+          done
+
+      - name: Name the APKs, record certificates and checksums
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          sha="${{ github.sha }}"
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/Tether-store-$sha.apk"
+          cp android/client/build/outputs/apk/release/client-release.apk "dist/Tether-Client-store-$sha.apk"
+          keytool -printcert -jarfile "dist/Tether-store-$sha.apk" > "dist/certificate-$sha.txt"
+          keytool -printcert -jarfile "dist/Tether-Client-store-$sha.apk" > "dist/client-certificate-$sha.txt"
+          {
+            echo "Signed with the owner's release keystore (no debug key)."
+            echo "Verified by apksigner against the keystore certificate before packaging."
+            echo "Commit: $sha"
+          } > "dist/SIGNING-$sha.txt"
+          (cd dist && sha256sum "Tether-store-$sha.apk" "Tether-Client-store-$sha.apk" > "sha256-$sha.txt")
+          cat "dist/sha256-$sha.txt"
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-store-signed-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

@@ -144,9 +144,9 @@ func (a *APNS) Push(ctx context.Context, token, room string) error {
 	if err != nil {
 		return err
 	}
-	url := a.host + "/3/device/" + token
+	endpoint := a.host + "/3/device/" + token
 	payload := apnsPayload(room)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}

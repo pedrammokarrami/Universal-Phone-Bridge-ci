@@ -34,7 +34,7 @@ class ClientLink(
     carriers: CarrierFactory? = null,
     private val bleAllowed: () -> Boolean = { true },
     callsActive: () -> Boolean = { false },
-    scheduler: ScheduledExecutorService = defaultScheduler(),
+    private val scheduler: ScheduledExecutorService = defaultScheduler(),
     now: () -> Long = { System.currentTimeMillis() },
 ) {
     /** Runs the local link; the remote link is told to reconnect to the room when it is the one in use. */
