@@ -2,8 +2,8 @@ Tether
 Copyright (c) 2026 The Tether authors. Licensed under the MIT License (see LICENSE).
 
 Tether's source code contains no third-party code. The Android apps are built with these libraries, fetched by
-Gradle at build time and included in the APKs you build (the Android client, `android/client`, uses only Concentus,
-ZXing core and the Kotlin standard library from this list):
+Gradle at build time and included in the APKs you build (the Android client, `android/client`, uses the Kotlin
+standard library, Concentus, ZXing core, OkHttp and the WebRTC SDK from this list):
 
 | Library | Version | Licence | Used for |
 | --- | --- | --- | --- |
@@ -51,7 +51,8 @@ to be replaced, for example by pointing to this repository's build instructions.
 | Library / image | Version | Licence | Used for |
 | --- | --- | --- | --- |
 | gorilla/websocket (github.com/gorilla/websocket), fetched by Go | v1.5.3 | BSD-2-Clause | WebSocket server in `server/signaling` |
-| OkHttp (com.squareup.okhttp3:okhttp) and Okio (com.squareup.okio:okio), fetched by Gradle | 4.12.0 / 3.6.0 | Apache-2.0 | Remote mode HTTP and WebSocket client in the Android app |
+| OkHttp (com.squareup.okhttp3:okhttp) and Okio (com.squareup.okio:okio), fetched by Gradle | 4.12.0 / 3.6.0 | Apache-2.0 | Remote mode HTTP and WebSocket client, shared by the Android phone app and the Android client (`android/remote`) |
+| WebRTC SDK for Android (io.github.webrtc-sdk:android, https://github.com/webrtc-sdk/android), fetched by Gradle | 137.7151.05 | BSD-3-Clause (the WebRTC licence, with its own third-party notices in the AAR) | WebRTC data channel carrier (`tether-rtc/1`) in the Android phone app and the Android client (`android/remote`); built by the project's upstream build, no audio track is created |
 | coturn (coturn/coturn Docker image, https://github.com/coturn/coturn) | 4.19.2-r0 | BSD-3-Clause | TURN relay; configuration only, the image is pulled at deploy |
 | Caddy (caddy:2.8.4-alpine Docker image, https://github.com/caddyserver/caddy) | 2.8.4 | Apache-2.0 | HTTPS reverse proxy in `deploy/Caddyfile` |
 | Go (golang:1.23.4-alpine), Alpine (alpine:3.21.2) | build images | BSD-3-Clause / MIT | Building the signaling image in `deploy/` |

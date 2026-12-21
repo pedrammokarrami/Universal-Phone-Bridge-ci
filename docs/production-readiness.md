@@ -32,3 +32,21 @@ and nothing is deployed: every step is a commit on the feature branch with its o
 - The server stays content-blind: it relays SDP/ICE text byte-for-byte and stores no media.
 - No feature is removed or rewritten: local (Bluetooth) pairing, SMS, calls and extensions keep
   working exactly as they did, and the WebSocket relay stays as the fallback carrier.
+
+## Android client (next phase, branch `feature/android-remote-client`)
+
+The Android client (`android/client`) now has the same remote mode as the iPhone client: a QR code with
+the remote items stores the room, the client joins as `client`, answers the gateway's WebRTC offer and
+follows its path decision (relay as fallback and when the data channel is lost). The shared Android
+pieces (signaling API, room settings, TURN credentials, WebRTC carrier) moved into the `:remote`
+library (`android/remote`) used by both the phone app and the client. Details and evidence:
+
+- [ANDROID-CLIENT.md](ANDROID-CLIENT.md) § Remote mode
+- [remote-security-audit.md](remote-security-audit.md) (phase 4: pairing, replay, rotation, expiry,
+  revocation, relay privacy, ICE credentials, network change, disconnect recovery)
+- [remote-audio-network.md](remote-audio-network.md) (phase 3: sealed audio records, receive/send
+  paths, permissions, data and latency expectations)
+- [device-matrix.md](device-matrix.md) (rows for the Android client; every device row stays
+  BLOCKED/Not run without two phones)
+- [BUILD_REPORT.md](../BUILD_REPORT.md) § 3c (PASS/FAIL/BLOCKED matrix and the exact remaining
+  blockers)

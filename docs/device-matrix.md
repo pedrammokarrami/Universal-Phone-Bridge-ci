@@ -23,19 +23,23 @@ run — say why), **NOT RUN** (not attempted this cycle).
 | # | Row | Status | Evidence to attach |
 | --- | --- | --- | --- |
 | 1 | Local (Bluetooth) pairing, SMS, call, no internet, no account | NOT RUN | Link log "link up (… l2cap)"; a sent and a received text; a call's two-way audio |
-| 2 | Android ↔ Android, same Wi-Fi, remote room | NOT RUN | both gateways show `path: webrtc`; a text in both directions |
+| 2 | Android ↔ Android, same Wi-Fi, remote room (Android client, `app.tether.client`) | NOT RUN | both gateways show `path: webrtc` (phone app) and client Link › Network shows `WEBRTC`; a text in both directions |
 | 3 | Android ↔ Android, mobile data on both | NOT RUN | `path: webrtc`, ICE type in the log (`relay` when only TURN works) |
 | 4 | iPhone ↔ Android, same Wi-Fi, remote room | NOT RUN | Link screen "Connected over the internet (WebRTC)"; a text both ways |
 | 5 | iPhone ↔ Android, iPhone on mobile data | NOT RUN | same, plus the server log showing the room only |
-| 6 | Network change during a session (Wi-Fi → mobile data) | NOT RUN | ICE restart in the link log, session recovers, no lost text |
-| 7 | Internet cut for 60 s, then restored | NOT RUN | reconnect backoff in the log, session back, queued text arrives once |
+| 6 | Network change during a session (Wi-Fi → mobile data) | NOT RUN | ICE restart in the link log (phone app), the client's remote log ("reconnecting now (network changed)" or the relay fallback), session recovers, no lost text |
+| 7 | Internet cut for 60 s, then restored | NOT RUN | reconnect backoff in the log ("reconnecting in …"), session back, queued text arrives once |
 | 8 | Phone reboot with the app installed | NOT RUN | the service returns (boot receiver), room rejoined, client reconnects |
 | 9 | Session recovery after the iPhone app is killed | NOT RUN | PushKit wake or reconnect, new HELLO, no duplicate text |
-| 10 | SMS: send from iPhone, receive on the phone's SIM | NOT RUN | `sms.send` in the log; the SMS app's sent folder; the recipient's reply |
-| 11 | Call: dial from iPhone, answer on the phone, two-way audio | NOT RUN | `call.state` transitions; audio both ways (see §"Voice" below) |
+| 10 | SMS: send from iPhone or Android client, receive on the phone's SIM | NOT RUN | `sms.send` in the log; the SMS app's sent folder; the recipient's reply |
+| 11 | Call: dial from iPhone or Android client, answer on the phone, two-way audio | NOT RUN | `call.state` transitions; audio both ways (see §"Voice" below) |
 | 12 | Background: app in background 10 min, then a text arrives | NOT RUN | notification delivered; foreground-service notification still shown |
-| 13 | Security: wrong secret / rotated secret / expired room | NOT RUN | `401` in the client; old QR rejected; new QR pairs |
+| 13 | Security: wrong secret / rotated secret / expired room | NOT RUN | `401` in the client's remote log; old QR rejected; new QR pairs |
 | 14 | Relay cannot read content: capture the server's traffic | NOT RUN | the capture holds no plaintext marker (see the Go test for the method) |
+| 15 | Android client: remote pairing from a QR code that carries the room, then unpair | NOT RUN | client Link › Diagnostics shows `Remote: linked (webrtc)` then `Remote` gone after Unpair; the phone app shows the client gone |
+| 16 | Android client: local Bluetooth and remote on one phone (walk out of range and back) | NOT RUN | client log: remote starts after 10 s without local, local replaces it on return (or after the call ends) |
+| 17 | Android client: remote call during a call (local out of range) | NOT RUN | `call.state` both ways, audio both ways, local link back does not interrupt the call |
+| 18 | Android client: remote REJECT 2 (phone rotated the secret) | NOT RUN | `unknown_device` banner, back-off in the log, a new QR pairs again |
 
 ## Per-platform limits to record with the result
 
@@ -60,6 +64,19 @@ run — say why), **NOT RUN** (not attempted this cycle).
   the PushKit wake are what bring it back.
 - Local Network permission is only needed for the local (Bluetooth) path; remote uses the internet.
 
+**Android client (remote)**
+
+- No Bluetooth permission is needed for remote: the foreground service starts for a configured room, and
+  Bluetooth keeps scanning for the local link in the background. The client is never suspended like an iPhone
+  app, so the keep-alive treats 80 s of silence (plus a ping and 10 s grace) as a dead link.
+- The client takes the room from the QR code (app-private prefs, never logged, never in a problem report);
+  rotating the secret on the phone makes old QR codes fail and needs a new QR scan.
+- A call on the remote link keeps it until the call ends: if the local Bluetooth link comes back during such
+  a call it stays open but inactive, and local replaces remote within 2 s after the call ends.
+- Remote mode uses `INTERNET` (already used by the updater) and the existing `RECORD_AUDIO` for call audio;
+  no permission is added. The WebRTC stack creates a data channel only (no audio track, no `RECORD_AUDIO`
+  from the stack).
+
 ## Voice
 
 Call audio travels as sealed Tether audio records on whichever carrier is up (WebRTC data channel or
@@ -76,5 +93,16 @@ microphone permission, and the telephony bridge injects audio from the privilege
 - The Android gateway's decision wiring is tested against a real local HTTP/WebSocket server with a
   fake carrier (`RemoteGatewayTest`), including `use dc`, the fallback, the relay never seeing the
   records, and an ICE restart on a network change.
-- Both apps compile against the real WebRTC stack in CI (Android `:app:assembleRelease`, Apple
-  `xcodebuild archive`), which proves the integration builds, **not** that a device connects.
+- Both apps compile against the real WebRTC stack in CI (Android `:app:assembleRelease` and
+  `:client:assembleRelease`, Apple `xcodebuild archive`), which proves the integration builds, **not**
+  that a device connects.
+- The Android client's remote link is tested against a real local HTTP + WebSocket server with the
+  shared core's handshake as the phone's end (`RemoteClientTest`): join as `client` with the ticket
+  only in a header, pairing HELLO with the QR token then cleared, a sealed control message and audio
+  frames both ways, `use dc` with records over a fake data channel, a lost data channel continuing on
+  the relay, the 4 s deadline without a decision, REJECT 2 with back-off and a fresh ticket, and
+  REJECT 3 reporting an expired pairing code. `ClientLinkTest` covers storing the room from the QR
+  code, clearing it on a local pairing and unpairing; `RemoteApiTest` covers the shared HTTP API.
+- The local-first rule (`TransportPolicy`), the path rule (`RtcPathPolicy`) and the sealed record
+  stream are the same shared code (`:core`) that the phone app and the iPhone app use, so the protocol
+  between the Android client and either phone is the same implementation, held to the same vectors.

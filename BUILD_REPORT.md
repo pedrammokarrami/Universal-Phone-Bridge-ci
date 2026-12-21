@@ -13,8 +13,8 @@ command exited 0 and the run link is below.
 | Public CI mirror | https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci (public; remote `ci`) |
 | Base commit (upstream) | `e0a79c1` — Release 1.3.8 (2026-12-09) |
 | First feature commit | `35f6102` — signaling server, TURN/Docker, remote protocol, SDK layer |
-| Branch | `feature/remote-app-integration`; `main` is still at `9f3ef2a` (not merged) |
-| Backup branch | `backup/pre-remote-integration-2026-12-21` — at `main` `9f3ef2a`, local; nothing else is on it |
+| Branch | The remote bridge work is on `feature/remote-app-integration` (HEAD `d7f73c7`); the Android client's remote link is on `feature/android-remote-client` (HEAD below, created from `d7f73c7`); `main` is still at `9f3ef2a` (not merged) |
+| Backup branches | `backup/pre-remote-integration-2026-12-21` at `main` `9f3ef2a`; `backup/pre-production-readiness-2026-12-21` at `29cc1e5`; `backup/pre-android-client-2026-12-21` at `d7f73c7` — all local only, nothing else is on them |
 | Licence and attribution | Tether's MIT `LICENSE` and `NOTICE` are kept; new third-party notices added for gorilla/websocket, coturn, Caddy, OkHttp |
 
 The clone was made once (`clone_repository https://github.com/amirwmr/tether`).
@@ -40,8 +40,9 @@ result below is from the public mirror's `Remote bridge` workflow.
 | Remote gateway/client adapters wired into the apps' Hub/TetherLink, connection management and UI | **Implemented; unit tests pass in CI (Android remote gateway/settings/pairing tests, iOS pairing model tests)** | `android/app/.../link/RemoteSettings.kt`, `RemoteApi.kt`, `RemoteGateway.kt`, `ui/PairActivity.kt`; `ios/Tether/.../Remote.swift`, `TetherLink.swift`, `Model/AppModel.swift`, `App/TetherApp.swift`, `Views/LinkViews.swift` |
 | iOS PushKit registration in the app (token upload to `/v1/rooms/push`) | **Implemented in the app; unit build + tests pass; real APNs delivery not tested** | `ios/Tether/App/TetherApp.swift` (`RemotePush`) |
 | Android background/foreground remote connection handling | **Implemented (LinkService foreground service + network callback + reconnect); not tested on a physical phone** | `android/app/.../link/LinkService.kt`, `RemoteGateway.kt` |
-| WebRTC DataChannel/Media Track carrier | **PENDING — WebRTC signaling is relayed opaquely; clients can use WebRTC; no WebRTC stack was added to the apps yet** | `protocol/REMOTE.md` §6 |
-| Real device tests (Android SIM + iPhone, remote SMS/call/audio) | **BLOCKED — no physical devices in this session** | `DEVICE_COMPATIBILITY.md` |
+| WebRTC DataChannel carrier | **Implemented in all three apps** (Android phone app, Android client, iPhone app); the shared Android pieces live in `:remote`; CI builds them against the real stacks; a device connection is BLOCKED | `protocol/REMOTE.md` §6, `android/remote/`, `ios/Tether/Remote/RemoteWebRTC.swift` |
+| Android remote client (remote room from the QR code, WebRTC data channel or relay, local-first link) | **Implemented; remote and link tests pass in CI**; a real Android ↔ Android or Android ↔ iPhone remote session is BLOCKED (no devices) | `android/client/.../link/ClientLink.kt`, `RemoteClient.kt`, `android/remote/`, `android/core/.../remote/` |
+| Real device tests (Android SIM + iPhone/Android client, remote SMS/call/audio) | **BLOCKED — no physical devices in this session** | `docs/device-matrix.md` |
 | Signed release APK with the project's own keystore | **BLOCKED — no keystore/secret available** | `INSTALL.md` |
 | Signed IPA / Apple Developer signing | **BLOCKED — no Apple team/certificate available** | `INSTALL.md` |
 | Payments | **Not implemented by design** | `BUSINESS_PLAN.md` |
@@ -149,6 +150,56 @@ the Android app's fake-carrier offer test and gateway compilation, the Apple app
 (`Int32`, the missing enum case, the switch returns), and XcodeGen's `embed`. None of them is hidden:
 the commit messages say what broke and what changed.
 
+### 3c. Android remote client and production validation (`feature/android-remote-client`)
+
+Baseline: `d7f73c7` (head of the WebRTC phase). Work branch: `feature/android-remote-client`
+(backup branch `backup/pre-android-client-2026-12-21` at `d7f73c7`). Nothing is merged to
+`main` and nothing is deployed. The phase added the Android client's remote link and moved
+the Android remote carrier pieces into the shared `:remote` module (`android/remote`), used
+by the phone app and the client.
+
+PASS / FAIL / BLOCKED matrix (nothing is PASS without a real run below or a named test):
+
+| # | Scope of this mission | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 | Phase 1 — Shared `:remote` module (signaling HTTP API, room settings, TURN credentials, WebRTC carrier) used by the app and the client, no parallel architecture | **PASS** | commit `6fa0aae`: all 7 `Remote bridge` jobs passed (Go, Kotlin, Swift, coturn, signaling image, Android app remote tests, Apple app tests) |
+| 2 | Phase 1 — Android client remote controller: join as `client` with the bearer ticket, QR pairing token used once, WebRTC offer answered, `use dc`/`use ws`, 4 s deadline fallback, data channel lost → relay, reconnect back-off with a fresh ticket, REJECT 2/3, keep-alive (ping 25 s, stall 10 s, silence 80 s + 10 s, 20 s watchdog) | **PASS (automated)** | `RemoteClientTest` (5 tests, real local HTTP + WebSocket server, shared core handshake) in job 156701715098; the network-change branch (`networkChanged`, `ConnectivityManager` callback) is compiled and wired but needs a device (row 6 of the matrix) |
+| 3 | Phase 1 — One link for local Bluetooth LE and remote (`ClientLink`): local first (remote after 10 s without local, kept during a call), one state, one transport, one session; room stored from the QR code, cleared by a local pairing, cleared by unpair | **PASS (automated rules + pairing)**; local/remote switching on a device **BLOCKED** | `TransportPolicy` rules: core `RemoteTest` (Kotlin) and `RemoteTests` (Swift) in the jobs below; `ClientLinkTest` (3 Robolectric tests) and the existing 377 client tests in job 156701715098; switching between local and remote needs two phones (row 16) |
+| 4 | Phase 1 — App wiring: `ClientApp` (remote settings/API, WebRTC factory, network callback, remote pairing), `LinkService` starts for a remote room without Bluetooth permission, client pairing screen reads remote items from `tether://pair?c=…&relay=…&room=…&secret=…`, Link Diagnostics shows the remote line, problem report adds remote rows (no secret), strings en/fa/tr | **PASS (build + tests)** | `:client:assembleRelease` and the full `:client:testDebugUnitTest` (380 tests) in the RC job below; client APK uploaded |
+| 5 | Phase 2 — Cross-platform protocol: same shared code (`:core`) and vectors for Kotlin, Swift, Go; the client runs the same `CentralSession`/handshake/records | **PASS (automated)** | Kotlin, Swift and Go jobs below; `RemoteClientTest` exercises the shared core against the client end to end |
+| 6 | Phase 2 — Real device sessions Android ↔ Android, Android ↔ iOS, iOS ↔ iOS | **BLOCKED** | No devices, SIM or hosted server; `docs/device-matrix.md` rows 2–5, 15–18 NOT RUN |
+| 7 | Phase 3 — Audio architecture documented (sealed audio records, not DTLS-SRTP; send/receive paths; permissions; data/latency expectations) and audio frames carried sealed on both carriers in tests | **PASS (document + automated)**; device audio **BLOCKED** | `docs/remote-audio-network.md`; `RemoteClientTest` audio frames over the relay and the fake data channel |
+| 8 | Phase 4 — Security audit rows: pairing authorization, replay protection, key rotation, session expiration, device revocation, relay privacy, ICE credential expiration, network transition, disconnect recovery | **PASS (automated rows)**; device rows **BLOCKED** | `docs/remote-security-audit.md`; tests named per row |
+| 9 | Phase 5 — Real device validation matrix | **BLOCKED** | `docs/device-matrix.md`: every device row NOT RUN; what was verified without devices is listed there |
+| 10 | Phase 6 — CI-built release APK for the phone app and for the Android client (debug-signed, with certificate and SHA-256) | **PASS**, job below | `Remote release candidate` workflow: `:app:assembleRelease`, `:client:assembleRelease`, artifacts `Tether-remote-<sha>-debug-signed.apk` and `Tether-Client-remote-<sha>-debug-signed.apk` |
+| 11 | Phase 6 — Signed release APK with the owner's keystore | **BLOCKED** | No `TETHER_*` secrets in the repository; procedure in `docs/remote-release.md` |
+| 12 | Phase 6 — Unsigned IPA (sideloadable) / store-signed IPA | **PASS (Debug simulator app build + model tests)**; IPA packaging **in progress at report time**; store-signed **BLOCKED** | job 156701715711 (iPhone Debug simulator build + `RemotePairingModelTests`: PASS, 10m 48s); job 156701940385 (unsigned IPA Release build) was still running when this report was written; a store-signed IPA needs the owner's Apple signing identity |
+| 13 | Phase 6 — Full CI on the branch, dependency audit, build reproducibility notes, release and installation docs | **PASS (CI + docs)** | `Remote bridge` jobs below; `NOTICE` updated (WebRTC SDK, OkHttp for the client too); `docs/remote-release.md` |
+| 14 | No Merge and no Deploy | **Followed** | Branch pushed to `origin` and `ci` only; `main` still at `9f3ef2a`; no server touched |
+
+#### CI evidence for this phase — final run on `b322edc`
+
+Runs on the public mirror `pedrammokarrami/Universal-Phone-Bridge-ci` (`Remote bridge` run
+https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50779430748 and `Remote release
+candidate` run https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50779430739). The private
+repository's Actions billing still blocks jobs on `origin`; `main` is untouched.
+
+| Job | Result | Job id |
+| --- | --- | --- |
+| Signaling server (Go), race detector | **PASS** (37s) | 156701715730 |
+| Kotlin remote library (JVM), `:core:test` | **PASS** (41s) | 156701715655 |
+| Swift remote library (Linux) | **PASS** (1m 53s) | 156701715785 |
+| Coturn startup and STUN reply | **PASS** (24s) | 156701715812 |
+| Signaling image builds and boots | **PASS** (22s) | 156701715729 |
+| Android app remote tests: `:remote:testDebugUnitTest` (`RemoteApiTest`), app remote tests (gateway, settings, TURN, RTC transport, pairing screen), Android client remote tests (`RemoteClientTest` 5 tests, `ClientLinkTest` 3 tests) | **PASS** (2m 43s) | 156701715098 |
+| Android release APK: full `:core`, `:remote`, `:client` (380 tests), `:app` unit tests, `:app:assembleRelease`, `:client:assembleRelease`, both APKs with certificate and SHA-256 | **PASS** (5m 31s; debug-signed, artifacts uploaded) | 156701939779 |
+| Apple app build and remote pairing tests: Swift SDK tests on macOS, XcodeGen, Debug simulator build, `TetherTests/RemotePairingModelTests` on the simulator | **PASS** (10m 48s) | 156701715711 |
+| Apple unsigned IPA (sideload) | **IN PROGRESS** (Release device build; not counted as PASS here) | 156701940385 |
+
+Artifacts uploaded by the Android RC job: `android-release-b322edc…` (56.7 MB: both APKs in `dist/` with their
+certificates, `SIGNING-<sha>.txt` and SHA-256 sums). The iOS sources were not changed in this mission; the Apple
+jobs prove the same remote protocol code builds and its pairing model tests pass alongside the Android client.
+
 ## 4. Real test coverage by category
 
 | Category | Covered by a real command here? | Evidence |
@@ -156,17 +207,20 @@ the commit messages say what broke and what changed.
 | Go room/auth/ticket/store/relay/limits/APNs/TURN formula | **Yes** | `server/signaling/*_test.go`, race detector in CI (job 156461509937) |
 | Kotlin parse/validate/encoding/policy | **Yes** | JVM `:core:test`, vectors in `protocol/remote-vectors.json` (job 156461510019) |
 | Swift parse/validate/encoding/policy | **Yes** | `swift test --filter RemoteTests` on Linux and macOS, same vectors (jobs 156461509802, 156461509900) |
-| Android remote gateway WebSocket, settings storage, pairing screen | **Yes (unit/Robolectric)** | `RemoteGatewayTest`, `RemoteSettingsTest`, `RemotePairScreenTest` (job 156461509922) |
+| Android remote gateway WebSocket, settings storage, pairing screen | **Yes (unit/Robolectric)** | `RemoteGatewayTest`, `RemoteSettingsTest`, `RemotePairScreenTest` (job 156461509922; the same tests and the new client ones run in the Android job below) |
+| Shared remote module: signaling HTTP API (join, register, rotate, TURN), ticket/expiry/error parsing | **Yes (JVM, real local server)** | `RemoteApiTest` in `:remote` (the Android app remote tests job's first step) |
+| Android client remote link: join, bearer ticket, pairing HELLO and token, sealed records, `use dc`, lost channel → relay, 4 s deadline, REJECT 2 back-off, REJECT 3 expiry | **Yes (JVM, real local HTTP + WebSocket server)** | `RemoteClientTest` in `:client` (the Android client remote tests step) |
+| Android client pairing with the room (store, clear on local pairing, unpair) | **Yes (Robolectric)** | `ClientLinkTest` in `:client` |
 | iOS app remote pairing model (store/clear, local pairing clears remote, router parses and validates) | **Yes (simulator unit test)** | `RemotePairingModelTests` (job 156461509900) |
 | iPhone app compiles unsigned for the simulator | **Yes** | `xcodebuild build` Debug simulator (job 156461509900) |
-| TURN server configuration starts and answers STUN | **Yes (CI)** | remote workflow coturn job (156461509755) |
+| TURN server configuration starts and answers STUN | **Yes (CI)** | remote workflow coturn job (156461509755 and the job below) |
 | Signaling TLS certificate/HTTPS (Caddy) | **No** — needs a real domain and ports 80/443 | `deploy/README.md` |
 | TURN allocation through NAT and relayed media | **No** — needs a public host and two networks | `deploy/README.md` |
-| APNs delivery to a real iPhone | **No** — needs Apple Developer account, `.p8` key and device | `DEVICE_COMPATIBILITY.md` |
-| Remote SMS (Android ↔ iPhone) | **No** — needs devices and operator SIMs | `DEVICE_COMPATIBILITY.md` |
-| Remote calls, CallKit, two-way audio, CallKit Lock Screen ringing | **No** — needs devices, operator SIM and app on both sides | `DEVICE_COMPATIBILITY.md` |
-| Local BLE regression | **No** — Tether's `ci.yml` did not run on this feature branch (it runs on `main`/PR); Android/Apple local unit tests were not run in this session | — |
-| Remote on two physical phones | **No** — `BLOCKED` in this session | `DEVICE_COMPATIBILITY.md` |
+| APNs delivery to a real iPhone | **No** — needs Apple Developer account, `.p8` key and device | `docs/device-matrix.md` |
+| Remote SMS (Android ↔ iPhone / Android client) | **No** — needs devices and operator SIMs | `docs/device-matrix.md` |
+| Remote calls, CallKit, two-way audio, CallKit Lock Screen ringing | **No** — needs devices, operator SIM and app on both sides | `docs/device-matrix.md` |
+| Local BLE regression | **No** — Tether's `ci.yml` did not run on this feature branch (it runs on `main`/PR); the client and app tests that ran on the branch cover the remote paths and the unchanged local rules | — |
+| Remote on two physical phones | **No** — `BLOCKED` in this session | `docs/device-matrix.md` |
 
 ## 5. Limits and remaining work (honest)
 
@@ -184,6 +238,20 @@ the commit messages say what broke and what changed.
 | Signed APK with the owner's keystore | **BLOCKED** | No keystore secret in this repository; the RC workflow builds and uploads an APK, debug-signed, and says so in its name |
 | Store-signed IPA | **BLOCKED** | Needs the owner's Apple signing identity; the RC workflow uploads an unsigned IPA for sideloading instead |
 | Battery / data measurement | **Not measured** | No device; the method and what to record are in `docs/device-matrix.md` |
+
+### 5c. After the Android remote client phase (`feature/android-remote-client`)
+
+| What | Status | Why / next step |
+| --- | --- | --- |
+| Android client remote link (join, pairing, data channel or relay, fallback, reconnect) | **Implemented; automated tests below** | Real Android ↔ Android and Android ↔ iOS sessions need two phones and a hosted server |
+| Remote room settings from the QR code, local-only pairing clears it, unpair forgets it | **Implemented; Robolectric test** | A real QR scan needs a camera and a phone |
+| Shared `:remote` module (signaling API, settings, TURN, WebRTC carrier) used by app and client | **Done; module tests pass** | — |
+| Audio over remote (sealed Tether audio records, no DTLS-SRTP track) | **Documented; device BLOCKED** | `docs/remote-audio-network.md`; heard audio, quality, latency and data usage need devices |
+| Security audit (pairing, replay, rotation, expiry, revocation, relay privacy, ICE credentials, network change, reconnect) | **Audited; automated rows PASS, device rows BLOCKED** | `docs/remote-security-audit.md`; capture at a real relay and a real network hand-over need devices |
+| Signed release APK with the owner's keystore | **BLOCKED** | No `TETHER_*` keystore secrets; the RC workflow builds debug-signed APKs of both apps and says so |
+| Store-signed IPA / Apple Developer account / APNs `.p8` | **BLOCKED** | Needs the owner's Apple credentials; unsigned IPA is built and sideloadable |
+| Real WebRTC data channel and TURN allocation | **BLOCKED (device)** | The app and client link the real stack and pass CI builds; no device ran ICE/TURN |
+| TLS certificate and DNS for the signaling server; deploy | **BLOCKED / not done by design** | Needs a domain and ports 80/443; no deploy without approval |
 
 ### 5b. Before the WebRTC phase
 
@@ -237,14 +305,12 @@ the commit messages say what broke and what changed.
 
 | Area | Files |
 | --- | --- |
-| Protocol | `protocol/REMOTE.md` (§6 rewritten: messages, limits, decision, ICE/TURN, voice) |
-| Server | `server/signaling/server_test.go` (RTC relay test; nothing to change in the server itself — it was already content-blind) |
-| Kotlin core | `core/.../remote/Rtc.kt` (new), `core/src/test/.../RtcTest.kt` (new) |
-| Android app | `link/Carrier.kt`, `link/TurnConfig.kt`, `link/RemoteRtc.kt` (all new), `link/RemoteGateway.kt`, `link/LinkService.kt`, `TetherApp.kt`, `build.gradle.kts`; tests `RtcTransportTest.kt`, `TurnConfigTest.kt`, `RemoteGatewayTest.kt` |
-| Swift core | `TetherCore/Sources/TetherCore/Rtc.swift`, `RemoteCarrier.swift`, `RemoteTiming.swift` (new); `TetherLink.swift`; `Tests/.../RemoteTests.swift` |
-| iPhone app | `Tether/Remote/RemoteWebRTC.swift` (new), `Model/AppModel.swift`, `Views/LinkViews.swift`, `ios/project.yml` (WebRTC package) |
-| CI | `.github/workflows/remote.yml` (new tests), `.github/workflows/remote-rc.yml` (new) |
-| Docs | `docs/production-readiness.md` (new), `docs/device-matrix.md` (new), this report |
+| Shared Android remote module (new `:remote`, `app.tether.remote`) | `android/remote/build.gradle.kts`, `android/remote/src/main/java/app/tether/remote/{Carrier,RemoteApi,RemoteRtc,RemoteSettings,TurnConfig}.kt`, `android/remote/src/test/java/app/tether/remote/RemoteApiTest.kt`; `android/settings.gradle.kts` includes `:remote`; the phone app now depends on `:remote` and its old copies in `app/.../link/` were removed (`RemoteRtc.kt` keeps only `RtcTransport`) |
+| Android client remote link | `android/client/.../link/RemoteClient.kt` (new), `ClientLink.kt` (new; local-first link for Bluetooth + remote), `Identity.kt` (pending pairing token), `LinkService.kt` (starts for a remote room without Bluetooth permission), `ClientApp.kt` (remote settings/API, WebRTC factory, network callback, remote pairing, `UNPAIR`), `ui/PairActivity.kt` (reads remote items from the QR link), `ui/MainActivity.kt` (Remote line in Diagnostics), `report/ClientReport.kt` (remote rows, no secret), strings (en, fa, tr), `android/client/build.gradle.kts` (`:remote`, mockwebserver for tests) |
+| Android client tests | `android/client/src/test/.../RemoteClientTest.kt` (new), `android/client/src/test/.../screens/ClientLinkTest.kt` (new) |
+| CI | `.github/workflows/remote.yml` (`:remote` tests, Android client remote tests, Maven Central mirror, reports for all three modules), `.github/workflows/remote-rc.yml` (client tests and APK, APK named, certificate and SHA-256 for both APKs, branch `feature/android-remote-client`) |
+| Docs | `docs/ANDROID-CLIENT.md` (§ Remote mode, how it is built, tests), `docs/remote-security-audit.md` (new), `docs/remote-audio-network.md` (new), `docs/remote-release.md` (new), `docs/device-matrix.md` (client rows, client limits, what was verified without devices), `docs/production-readiness.md` (Android client phase), `NOTICE` (WebRTC SDK row, OkHttp for the client too), this report |
+| Earlier phase files (kept) | `protocol/REMOTE.md` (§6), `android/core/.../remote/Rtc.kt`, `app/.../link/RemoteGateway.kt`, `ios/TetherCore/.../{Rtc.swift,RemoteCarrier.swift,RemoteTiming.swift,TetherLink.swift}`, `ios/Tether/Remote/RemoteWebRTC.swift`, etc.; their file list is in `BUILD_REPORT.md` at the earlier checkpoint (`9c62adc`…`d7f73c7`) |
 
 ## 8. Regression coverage
 
@@ -254,5 +320,12 @@ suites in `:core:test`, `RemoteTest`, `RemoteSettingsTest`, `RemotePairScreenTes
 startup and the signaling image build. Local mode is untouched by construction: the
 new code only runs when a remote room is configured and a peer joins, and the
 Bluetooth path keeps its own transports (`l2cap`/`gatt`) and its own policy
-(`TransportPolicy`, local first).
+(`TransportPolicy`, local first). The Android client keeps its Bluetooth link
+`BleCentral` unchanged; `ClientLink` sits above it and forwards its events only when
+it is the active side, so a local pairing, local SMS, calls and call audio work as
+before and a remote room only adds the second carrier. The shared `:remote` module
+changed no behavior of the phone app: its remote tests (`RemoteGatewayTest`,
+`RemoteSettingsTest`, `TurnConfigTest`, `RtcTransportTest`, `RemotePairScreenTest`)
+run against the moved classes and pass in CI (run below). `docs/remote-release.md`
+lists the exact remaining blockers.
 

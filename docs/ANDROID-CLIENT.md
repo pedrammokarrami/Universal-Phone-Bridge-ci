@@ -93,6 +93,42 @@ and call history. The SIM phone stays in a bag; you use the other phone.
   another app offers "Call with Tether Client" (the keypad, or a call at once for `ACTION_CALL` while linked).
 - Numbers are shown with `PhoneNumberUtils.formatNumber` and this phone's country, left-to-right in Persian too.
 
+## Remote mode (over the internet)
+
+A QR code shown by a phone whose remote room is enabled (Tether › Pair › Remote) carries the local pairing and three
+extra items: `relay` (the signaling server), `room` and `secret` (protocol/REMOTE.md §1). Scanning it pairs this
+client as before and also stores the room (`RemoteSettings`, app-private prefs, secret never logged). A local-only QR
+code pairs locally and clears any earlier room.
+
+- **Link** (`link/ClientLink.kt`): one link for both carriers. Local Bluetooth is always preferred
+  (`TransportPolicy` in `:core`): the remote link starts once no local link has been present for 10 s, a call on the
+  remote link keeps it (local takes over when the call ends), and it closes once local is back. One state, one
+  transport name (`l2cap`/`gatt` or `webrtc`/`ws`) and one session for the whole app.
+- **Remote session** (`link/RemoteClient.kt`, client role of protocol/REMOTE.md §5): joins the room as `client` with
+  the ticket in a header (`Authorization: Bearer …`), pairs with the QR token (MODE_PAIR, the token is kept until
+  the first session and then cleared, so a restart in the middle still pairs), answers the gateway's WebRTC offer on
+  the data channel (`tether-rtc/1`, §6) and follows the gateway's one path decision (`use dc`/`use ws`; relay after
+  the 4 s deadline when no decision comes). A data channel lost mid-session ends that Tether session only: a new
+  HELLO follows on the WebSocket relay, which always stays open. Any other loss reconnects with a fresh ticket,
+  backing off 1 s → 2 s → 5 s → 10 s → 30 s with jitter; the back-off resets when a session comes up.
+- **Keep-alive**: ping every 25 s, a stall check (10 s mid-record), silence check (80 s + a ping and 10 s grace), a
+  20 s peer watchdog, and a network callback (the relay socket is replaced when the network changes; an ICE restart
+  on the data channel is the gateway's offer).
+- **Security**: no server storage of content. The Tether P-256 handshake and AES-256-GCM records run unchanged
+  inside both carriers; the signaling server and TURN only relay bytes. The default network callback and the
+  WebSocket need only `INTERNET` (already in the manifest for updates); no Bluetooth permission is needed for the
+  remote link, and the foreground service starts for a configured room without it.
+- **No WebRTC audio track**: voice stays as sealed Tether audio records (Opus/G.711) on the chosen carrier, so
+  `RECORD_AUDIO` is only the call-audio permission the client already asked for and no second audio route exists.
+- **UI**: the header and Link tab show the same states as for Bluetooth (Connected, Connecting…, Looking for the
+  Android phone…); Link › Network shows the transport (`WEBRTC` or `WS`), and Link › Diagnostics shows
+  `Remote: <phase> (<transport>)` for a configured room. The problem report adds the remote phase, carrier, RTC
+  state and last error — never the room secret.
+
+Remote mode needs TURN credentials from the gateway's server (`POST /v1/turn`); without them the session stays on
+the WebSocket relay. Nothing here was run on two real phones yet; see [device-matrix.md](device-matrix.md) and the
+[security audit](remote-security-audit.md) / [audio and network report](remote-audio-network.md).
+
 ## Not done (yet)
 
 - No rich text in messages, no contact photos larger than the synced thumbnails, no contact e-mail editing
@@ -137,7 +173,9 @@ answered or dialed; the other one shows the call as "on …" with **Move here**.
 | Session (handshake, sealed records, ping, stall) | `link/CentralSession.kt`, on the shared `android/core` (`CentralHandshake`, `SecureSession`, `RecordReader`) |
 | Reconnect rules | `link/LinkPolicy.kt` (`ClientLinkPolicy`, pure, unit-tested) |
 | Bluetooth (scan, GATT, L2CAP, GATT pipe) | `link/BleCentral.kt` (one handler thread) |
-| Identity (static key, pairing) | `link/Identity.kt` (Android Keystore key on Android 12+, else a software key), `LinkJournal` |
+| Local + remote link (local first, one state) | `link/ClientLink.kt` (pure policy in `core`/`TransportPolicy`) |
+| Remote link (signaling WebSocket, WebRTC carrier, relay fallback, reconnect) | `link/RemoteClient.kt`; shared pieces in `android/remote` (`RemoteApi`, `RemoteSettings`, `TurnConfig`, `RemoteRtc`, `WebRtcCarrierFactory`) |
+| Identity (static key, pairing, pending token) | `link/Identity.kt` (Android Keystore key on Android 12+, else a software key), `LinkJournal` |
 | Synced state (port of the iPhone's AppModel) | `model/ClientState.kt`, routing in `model/ClientCore.kt` |
 | Calls | `calls/CallTracker.kt` (port of CallController, pure), `calls/Telecom.kt` (ConnectionService), `calls/CallAudio.kt`, `calls/Playout.kt` |
 | UI | `ui/` (tabs, conversation, call screen, pairing scanner, tel: links) |
@@ -152,6 +190,14 @@ incoming call answered here with Opus audio both ways and hung up, an outgoing c
 moved back, a dropped link ending local calls and `call.list` bringing them back; and the ported rules (playout
 buffer, hang-up guard, reconnect policy, search).
 
+The remote link is tested against a real local HTTP + WebSocket server (`RemoteClientTest`, MockWebServer) with the
+shared core's `PeripheralHandshake` and `SecureSession` as the phone's end: client join + bearer ticket, pairing
+HELLO with the QR token (then cleared), a sealed control message and audio both ways over the relay, `use dc` with
+records over the fake data channel, a lost data channel continuing on the relay, the 4 s deadline without a
+decision, REJECT 2 back-off and a fresh ticket, and REJECT 3 reporting an expired pairing code (`ClientLinkTest`
+covers storing the room and clearing it on a local pairing; `RemoteApiTest` in `:remote` covers the signaling API).
+
 What needs a real second phone: Bluetooth itself (scan, L2CAP, the GATT pipe, reconnects through address changes),
 Telecom (ringing, Bluetooth headset and car routing), audio quality and echo cancellation, notifications, the camera
-scanner, and battery life with the link up.
+scanner, battery life with the link up, and — for remote mode — a real WebRTC data channel, TURN relay and the
+signal server over a public network (protocol/REMOTE.md §6).
