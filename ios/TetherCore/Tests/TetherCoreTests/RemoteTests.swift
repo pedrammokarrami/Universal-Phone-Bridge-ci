@@ -162,9 +162,13 @@ final class RemoteTests: XCTestCase {
     }
 
     func testRemoteLinkHelpersAndConfig() throws {
-        let link = "tether://pair?c=AAAA.AAECAwQFBgcICQoLDA0ODw.UGhvbmU"
+        let code = PairingCode(peripheralKey: Data([4] + [UInt8](repeating: 0, count: 64)),
+                               token: Data(repeating: 1, count: 16), deviceName: "Phone")
+        let link = code.link
         XCTAssertFalse(RemotePairing.hasRemoteItems(link))
-        let remoteLink = "\(link)&relay=https%3A%2F%2Fbridge.example.com&room=AAECAwQFBgcICQoLDA0ODw&secret=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        let remote = RemotePairing(relay: "https://bridge.example.com", room: "AAECAwQFBgcICQoLDA0ODw",
+                                   secret: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+        let remoteLink = try XCTUnwrap(RemotePairing.withRemote(link, remote: remote))
         XCTAssertTrue(RemotePairing.hasRemoteItems(remoteLink))
         XCTAssertNotNil(RemotePairing.parse(remoteLink))
         XCTAssertTrue(RemotePairing.hasRemoteItems("tether1:abc?relay=x")) // remote items anywhere in the query fail safe

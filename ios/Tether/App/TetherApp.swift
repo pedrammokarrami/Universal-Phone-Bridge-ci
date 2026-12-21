@@ -158,43 +158,49 @@ final class RemotePush: NSObject, PKPushRegistryDelegate {
 
     /// Room or token changed (pair, unpair, token arrival, remote connected): tell the signaling server.
     func refresh() {
-        DispatchQueue.main.async { self.uploadIfNeeded() }
+        DispatchQueue.main.async { MainActor.assumeIsolatedCompat { self.uploadIfNeeded() } }
     }
 
     private func uploadIfNeeded() {
-        guard let token, let cfg = (AppModel.shared.identity as? RemoteConfigStore)?.remoteConfig?.pairing else { return }
-        let key = "\(cfg.room)|\(cfg.secret)|\(token)"
-        if lastUploaded == key { return }
-        guard let url = URL(string: cfg.relay + "/v1/rooms/push"),
-              let body = RemoteHTTP.pushBody(room: cfg.room, secret: cfg.secret, role: "client", token: token) else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
-        request.timeoutInterval = 15
-        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if error == nil, (200..<300).contains(status) {
-                DispatchQueue.main.async { self?.lastUploaded = key }
-            } else {
-                NSLog("[remote] push token upload failed: %@", error?.localizedDescription ?? "HTTP \(status)")
-            }
-        }.resume()
+        MainActor.assumeIsolatedCompat {
+            guard let token, let cfg = (AppModel.shared.identity as? RemoteConfigStore)?.remoteConfig?.pairing else { return }
+            let key = "\(cfg.room)|\(cfg.secret)|\(token)"
+            if lastUploaded == key { return }
+            guard let url = URL(string: cfg.relay + "/v1/rooms/push"),
+                  let body = RemoteHTTP.pushBody(room: cfg.room, secret: cfg.secret, role: "client", token: token) else { return }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+            request.timeoutInterval = 15
+            URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if error == nil, (200..<300).contains(status) {
+                    DispatchQueue.main.async { MainActor.assumeIsolatedCompat { self?.lastUploaded = key } }
+                } else {
+                    NSLog("[remote] push token upload failed: %@", error?.localizedDescription ?? "HTTP \(status)")
+                }
+            }.resume()
+        }
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
         let hex = pushCredentials.token.map { String(format: "%02x", $0) }.joined()
         DispatchQueue.main.async {
-            self.token = hex
-            self.lastUploaded = nil
-            self.uploadIfNeeded()
+            MainActor.assumeIsolatedCompat {
+                self.token = hex
+                self.lastUploaded = nil
+                self.uploadIfNeeded()
+            }
         }
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
         DispatchQueue.main.async {
-            self.token = nil
-            self.lastUploaded = nil
+            MainActor.assumeIsolatedCompat {
+                self.token = nil
+                self.lastUploaded = nil
+            }
         }
     }
 

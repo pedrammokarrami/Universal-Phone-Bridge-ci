@@ -126,7 +126,7 @@ class RemoteGateway(
             }
             running = false
             token += 1
-            reconnect?.cancel(); reconnect = null
+            reconnect?.cancel(false); reconnect = null
             oldSocket = socket; socket = null
             oldTransport = transport; transport = null
             state = "off"
@@ -162,7 +162,7 @@ class RemoteGateway(
             if (!running) return
             token += 1
             attempts = 0
-            reconnect?.cancel(); reconnect = null
+            reconnect?.cancel(false); reconnect = null
             oldSocket = socket; socket = null
             oldTransport = transport; transport = null
             state = "connecting"
@@ -330,8 +330,8 @@ class RemoteGateway(
         val delays = longArrayOf(1000, 2000, 5000, 10000, 30000)
         // attempts starts at 1 for the first failure: the shortest wait, then the next.
         val base = delays[(attempts - 1).coerceIn(0, delays.lastIndex)]
-        val jitter = random.nextLong(0, 500)
-        reconnect?.cancel()
+        val jitter = (random.nextDouble() * 500).toLong()
+        reconnect?.cancel(false)
         reconnect = scheduler.schedule({ connect(expected) }, base + jitter, TimeUnit.MILLISECONDS)
         log("remote: reconnecting in ${(base + jitter) / 1000.0} s ($why)")
     }

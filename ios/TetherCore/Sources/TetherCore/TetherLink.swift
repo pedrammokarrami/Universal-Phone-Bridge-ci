@@ -1150,15 +1150,15 @@ extension TetherLink {
         remotePolicy.onTraffic(nowMs: nowMs())
         guard let event = RemoteEvent.parse(text) else { return }
         switch event {
-        case .peer(let state):
-            if state == "joined" {
+        case .peer(let peerState):
+            if peerState == "joined" {
                 remotePeerReady = true
                 remoteWatchdog?.cancel(); remoteWatchdog = nil
                 remoteStatus = "handshaking"
                 if transport == "none", session == nil, handshake == nil {
                     openTransport("remote")
                 }
-            } else if state == "left" {
+            } else if peerState == "left" {
                 remotePeerReady = false
                 if transport == "remote" {
                     resetSession(reason: "remote peer left")
