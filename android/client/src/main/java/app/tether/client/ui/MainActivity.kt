@@ -1266,6 +1266,7 @@ class MainActivity : Activity() {
         })
         if (!app.hasLinkPermissions()) me.addView(button(getString(R.string.grant_permissions)) { askPermissions() })
         app.link.roundTripMs?.let { me.addView(label(getString(R.string.round_trip, it), R.color.muted, 13f)) }
+        if (app.remoteConfigured()) me.addView(label(getString(R.string.link_remote, app.link.remote.phase, app.transport), R.color.muted, 13f))
         me.addView(row(
             button(getString(R.string.report_title), Look.TONAL) { ReportUi.send(this) { ClientReport.build(app) } },
         ))

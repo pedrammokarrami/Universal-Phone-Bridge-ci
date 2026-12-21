@@ -23,6 +23,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import app.tether.client.R
 import app.tether.core.PairingCode
+import app.tether.core.remote.RemotePairing
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -78,8 +79,11 @@ class PairActivity : Activity() {
 
     private fun use(text: String) {
         val code = PairingCode.parse(text) ?: run { hint.text = getString(R.string.pair_bad_code); hint.setTextColor(col(R.color.warn)); return }
+        // A QR code from a phone with a remote room carries `relay`, `room` and `secret` too (protocol/REMOTE.md §1):
+        // the same pairing then works over the internet as well as over Bluetooth. A local-only code pairs locally.
+        val remote = RemotePairing.parse(text)
         done = true
-        app.pair(code)
+        app.pair(code, remote)
         finish()
     }
 

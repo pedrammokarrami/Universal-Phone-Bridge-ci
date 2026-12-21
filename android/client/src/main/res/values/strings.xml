@@ -233,6 +233,7 @@
     <string name="link_transport">Transport</string>
     <string name="link_network">Network</string>
     <string name="link_network_transport">Tether Direct (%1$s)</string>
+    <string name="link_remote">Remote: %1$s (%2$s)</string>
     <string name="link_pairing">Pairing</string>
     <string name="link_pairing_subtitle">Manage your paired phone</string>
     <string name="link_diagnostics">Diagnostics</string>

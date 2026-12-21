@@ -229,6 +229,7 @@
     <string name="link_transport">Aktarım</string>
     <string name="link_network">Ağ</string>
     <string name="link_network_transport">Tether Direct (%1$s)</string>
+    <string name="link_remote">Uzak bağlantı: %1$s (%2$s)</string>
     <string name="link_pairing">Eşleştirme</string>
     <string name="link_pairing_subtitle">Eşleştirilmiş telefonunuzu yönetin</string>
     <string name="link_diagnostics">Tanılama</string>

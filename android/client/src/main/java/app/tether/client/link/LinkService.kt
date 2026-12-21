@@ -96,7 +96,8 @@ class LinkService : Service() {
 
         fun start(ctx: Context) {
             val app = ctx.applicationContext as ClientApp
-            if (!app.hasLinkPermissions()) return
+            // The remote link needs no Bluetooth permission: a room configured from the QR code starts it as is.
+            if (!app.hasLinkPermissions() && !app.remoteConfigured()) return
             runCatching { ctx.startForegroundService(Intent(ctx, LinkService::class.java)) }
                 .onFailure { app.journal.add("link service not started: ${it.message}") }
         }

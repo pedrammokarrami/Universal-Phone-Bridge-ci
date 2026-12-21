@@ -141,6 +141,9 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v6
+      - name: Shared remote module tests (signaling API and TURN credentials)
+        working-directory: android
+        run: ./gradlew --console=plain :remote:testDebugUnitTest
       - name: Remote gateway, settings and pairing screen tests
         working-directory: android
         run: >-
@@ -151,12 +154,22 @@ jobs:
           --tests app.tether.link.TurnConfigTest
           --tests app.tether.link.RtcTransportTest
           --tests app.tether.screens.RemotePairScreenTest
+      - name: Android client remote tests
+        working-directory: android
+        run: >-
+          ./gradlew --console=plain
+          :client:testDebugUnitTest
+          --tests app.tether.client.RemoteClientTest
+          --tests app.tether.client.screens.ClientLinkTest
       - name: Reports on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: android-remote-reports
-          path: android/app/build/reports/tests/
+          path: |
+            android/app/build/reports/tests/
+            android/remote/build/reports/tests/
+            android/client/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 7
 

@@ -71,8 +71,10 @@ apply(from = rootProject.file("gradle/robolectric.gradle.kts"))   // screen test
 
 dependencies {
     implementation(project(":core")) { exclude(group = "org.json") }
+    implementation(project(":remote"))   // the remote carrier's Android pieces, shared with the Android phone's app
     implementation("com.google.zxing:core:3.5.4")   // reading the pairing QR code
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")   // remote link tests against a real local server
     androidTestImplementation("androidx.test:runner:1.6.2")
     testImplementation("org.json:json:20260814")
 }

@@ -15,6 +15,7 @@ import app.tether.client.calls.MicPolicy
 import app.tether.client.calls.MicWarning
 import app.tether.client.calls.TelecomBridge
 import app.tether.client.link.BleCentral
+import app.tether.client.link.ClientLink
 import app.tether.client.link.Identity
 import app.tether.client.link.LinkEvents
 import app.tether.client.link.LinkJournal
@@ -35,7 +36,13 @@ import app.tether.core.PairingCode
 import app.tether.core.Sms
 import app.tether.core.ext.ExtensionLink
 import app.tether.core.ext.ExtensionRegistry
+import app.tether.core.remote.RemotePairing
 import app.tether.client.ext.clientExtensions
+import app.tether.remote.RemoteApi
+import app.tether.remote.RemoteSettings
+import app.tether.remote.WebRtcCarrierFactory
+import android.net.ConnectivityManager
+import android.net.Network
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
@@ -51,7 +58,12 @@ private const val PDI = 0x2069
 class ClientApp : Application(), LinkEvents {
     lateinit var identity: Identity; private set
     lateinit var journal: LinkJournal; private set
-    lateinit var link: BleCentral; private set
+    /** The client's one link: the local Bluetooth LE link and the remote link over the internet. */
+    lateinit var link: ClientLink; private set
+    /** Remote mode (protocol/REMOTE.md): the room read from the phone's QR code and the signaling API. */
+    lateinit var remoteSettings: RemoteSettings; private set
+    lateinit var remoteApi: RemoteApi; private set
+    private var remoteRtcExecutor: java.util.concurrent.ExecutorService? = null
     lateinit var state: ClientState; private set
     lateinit var calls: CallTracker; private set
     lateinit var extensions: ExtensionRegistry; private set
@@ -80,7 +92,22 @@ class ClientApp : Application(), LinkEvents {
         identity = Identity(this)
         journal = LinkJournal(filesDir)
         notifier = Notifier(this)
-        link = BleCentral(this, identity, this)
+        remoteSettings = RemoteSettings(this)
+        remoteApi = RemoteApi()
+        // The WebRTC stack runs on its own thread (a broken stack must never hold up the link or the UI).
+        val rtcExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "remote-rtc").apply { isDaemon = true } }
+        remoteRtcExecutor = rtcExecutor
+        link = ClientLink(
+            ctx = this,
+            identity = identity,
+            settings = remoteSettings,
+            events = this,
+            api = remoteApi,
+            carriers = WebRtcCarrierFactory(this, rtcExecutor),
+            bleAllowed = { hasLinkPermissions() },
+            callsActive = { ::calls.isInitialized && calls.hasCalls },
+        )
+        watchNetwork()
         val port = object : LinkPort {
             override val isConnected get() = link.isConnected
             override fun send(t: String, b: JSONObject, expectReply: Boolean) = link.send(t, b, expectReply)
@@ -109,8 +136,21 @@ class ClientApp : Application(), LinkEvents {
         // JIT-compile the Opus encoder/decoder now: cold, the first seconds of a call cost several times more per frame.
         Thread({ runCatching { OpusCodec().apply { repeat(200) { i -> encode(ShortArray(320) { ((it * 37 + i) % 2000 - 1000).toShort() }).forEach { f -> decode(f) } } } } }, "opus-warmup")
             .apply { priority = Thread.MIN_PRIORITY }.start()
-        if (identity.isPaired && hasLinkPermissions()) LinkService.start(this)
+        if (identity.isPaired && (hasLinkPermissions() || remoteConfigured())) LinkService.start(this)
     }
+
+    /** The default network: the remote link connects when there is one and a network change replaces its socket. */
+    private fun watchNetwork() {
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { link.networkChanged(true) }
+                override fun onLost(network: Network) { link.networkChanged(false) }
+            })
+        }.onFailure { journal.add("network callback not registered: ${it.message}") }
+    }
+
+    /** A remote room is configured (the pairing QR code carried remote items, protocol/REMOTE.md §1). */
+    fun remoteConfigured(): Boolean = remoteSettings.load() != null
 
     fun deviceName(): String = runCatching { Settings.Global.getString(contentResolver, "device_name") }.getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
@@ -120,7 +160,6 @@ class ClientApp : Application(), LinkEvents {
 
     /** What is wrong with this phone's microphone for the call screen and the main screen (null: nothing). */
     val micWarning: MicWarning? get() = MicPolicy.warning(hasMicPermission(), audio.recorderFailed, audio.captureSilent)
-
     fun linkPermissions(): List<String> = if (Build.VERSION.SDK_INT >= 31)
         listOf(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
     else listOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
@@ -146,10 +185,15 @@ class ClientApp : Application(), LinkEvents {
 
     fun problem(kind: String, detail: String? = null) { state.problem = Problem(kind, detail); changed() }
 
-    fun pair(code: PairingCode) {
+    /**
+     * Pairs with the Android phone. [remote] is the room the QR code carried (`relay`, `room`, `secret`): with it,
+     * the remote link is configured with the same pairing and starts at once (the code was scanned away from
+     * Bluetooth); without it, the pairing is local and any earlier room is cleared.
+     */
+    fun pair(code: PairingCode, remote: RemotePairing? = null) {
         state.wipe()
+        link.pair(code, remote)
         LinkService.start(this)
-        link.pair(code)
     }
 
     fun unpair() {

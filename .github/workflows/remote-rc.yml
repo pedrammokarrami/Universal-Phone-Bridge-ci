@@ -1,8 +1,8 @@
 name: Remote release candidate
 
 # The artifacts a remote-bridge release candidate needs, built from this branch alone:
-#   * Android: a release APK. Signed with the project keystore when its secrets exist, otherwise
-#     with the throwaway CI key (the file name says which).
+#   * Android: a release APK for the phone app and one for the Android client. Signed with the project keystore
+#     when its secrets exist, otherwise with the throwaway CI key (the file name says which).
 #   * Apple: an unsigned .ipa, packaged exactly as `release.yml` does (sideload with SideStore,
 #     AltStore or Sideloadly and your own Apple ID). A store-signed IPA needs the owner's signing
 #     identity, which CI does not have, so none is faked here.
@@ -11,7 +11,7 @@ name: Remote release candidate
 on:
   workflow_dispatch:
   push:
-    branches: [feature/remote-app-integration]
+    branches: [feature/remote-app-integration, feature/android-remote-client]
 
 permissions:
   contents: read
@@ -59,27 +59,34 @@ jobs:
             echo "::warning::no release key in the repository secrets: the APK is signed with a throw-away debug key"
           fi
 
-      - name: Remote tests, then the release build
+      - name: Remote tests, then the release builds
         working-directory: android
         run: >-
           ./gradlew --console=plain
-          :core:testDebugUnitTest :app:testDebugUnitTest
-          :app:assembleRelease
-      - name: Name the APK after its commit, and say how it is signed
+          :core:testDebugUnitTest :remote:testDebugUnitTest :client:testDebugUnitTest
+          :app:testDebugUnitTest
+          :app:assembleRelease :client:assembleRelease
+      - name: Name the APKs after their commit, and say how they are signed
         run: |
           set -euo pipefail
           mkdir -p dist
           apk=android/app/build/outputs/apk/release/app-release.apk
+          client=android/client/build/outputs/apk/release/client-release.apk
           test -f "$apk"
-          name="Tether-remote-${{ github.sha }}-${{ steps.key.outputs.suffix || 'signed' }}.apk"
+          test -f "$client"
+          suffix="${{ steps.key.outputs.suffix || 'signed' }}"
+          name="Tether-remote-${{ github.sha }}-$suffix.apk"
+          cname="Tether-Client-remote-${{ github.sha }}-$suffix.apk"
           cp "$apk" "dist/$name"
+          cp "$client" "dist/$cname"
           keytool -printcert -jarfile "$apk" > "dist/certificate-${{ github.sha }}.txt" 2>/dev/null || true
+          keytool -printcert -jarfile "$client" > "dist/client-certificate-${{ github.sha }}.txt" 2>/dev/null || true
           if [ "${{ steps.key.outputs.signed }}" = "yes" ]; then
             echo "Signed with the project release keystore." > "dist/SIGNING-${{ github.sha }}.txt"
           else
             echo "Signed with the CI debug key: installable for testing, NOT a store release." > "dist/SIGNING-${{ github.sha }}.txt"
           fi
-          sha256sum "dist/$name" | tee "dist/sha256-${{ github.sha }}.txt"
+          sha256sum "dist/$name" "dist/$cname" | tee "dist/sha256-${{ github.sha }}.txt"
           rm -f "$RUNNER_TEMP/release.jks"
       - uses: actions/upload-artifact@v7
         with:

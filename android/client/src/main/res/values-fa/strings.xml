@@ -231,6 +231,7 @@
     <string name="link_transport">نوع اتصال</string>
     <string name="link_network">شبکه</string>
     <string name="link_network_transport">اتصال مستقیم Tether ‏(%1$s)</string>
+    <string name="link_remote">رابط راه دور: %1$s (%2$s)</string>
     <string name="link_pairing">جفت‌سازی</string>
     <string name="link_pairing_subtitle">مدیریت گوشی جفت‌شده</string>
     <string name="link_diagnostics">عیب‌یابی</string>

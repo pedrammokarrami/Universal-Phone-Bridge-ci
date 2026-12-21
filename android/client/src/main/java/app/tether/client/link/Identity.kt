@@ -77,6 +77,15 @@ class Identity(ctx: Context) {
         get() = prefs.getString("address", null)
         set(v) { prefs.edit().putString("address", v).apply() }
 
+    /**
+     * The one-time pairing token of a pairing being made (from the QR code), kept until the first session comes up: a
+     * remote pairing that the app restarts before that still proves the token, and a pairing code that expired is known
+     * by it. The phone marks the token used on the first HELLO; never logged.
+     */
+    var pendingToken: ByteArray?
+        get() = prefs.getString("token", null)?.let { Base64.decode(it, Base64.NO_WRAP) }
+        set(v) { prefs.edit().apply { if (v == null) remove("token") else putString("token", Base64.encodeToString(v, Base64.NO_WRAP)) }.apply() }
+
     val isPaired get() = peerKey != null
 
     companion object {

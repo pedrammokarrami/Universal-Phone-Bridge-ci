@@ -52,6 +52,12 @@ object ClientReport {
         val l = r.section("Link")
         l.kv("State", app.linkState.name.lowercase()).kv("Transport", app.transport).kv("Paired", app.identity.isPaired)
         l.kv("Round trip", app.link.roundTripMs?.let { "$it ms" })
+        // Remote mode (protocol/REMOTE.md): the link's state and carrier only, never the room's secret.
+        l.kv("Remote configured", app.remoteConfigured())
+        if (app.remoteConfigured()) {
+            l.kv("Remote state", app.link.remote.phase).kv("Remote carrier", app.link.remote.transport)
+                .kv("Remote WebRTC", app.link.remote.rtcState).kv("Remote error", app.link.remote.lastError ?: "none")
+        }
         val bt = app.getSystemService(BluetoothManager::class.java)?.adapter
         l.kv("Bluetooth on", bt?.isEnabled)
         l.kv("Android phone's status (numbers and names removed)", app.state.status?.let { sanitizedStatus(it) })
