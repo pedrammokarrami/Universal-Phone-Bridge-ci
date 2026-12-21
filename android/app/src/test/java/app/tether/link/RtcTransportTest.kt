@@ -50,22 +50,16 @@ class RtcTransportTest {
     }
 
     @Test fun aClosedTransportDropsLateRecordsAndEndsOnce() {
-        val transport = RtcTransport(Carrier(), "webrtc:room") {}
         var ended = 0
         val seen = ArrayList<ByteArray>()
-        transport.start({ bytes, n -> seen.add(bytes.copyOf(n)) }, { ended += 1 })
-
-        val carrier = Carrier()
-        val other = RtcTransport(carrier, "webrtc:room") { ended += 1 }
-        other.start({ _, _ -> }, {})
-        other.close()
-        other.close()                       // idempotent: one close, one finished
-        assertEquals(1, ended)
-        other.received(byteArrayOf(9))      // dropped: nothing reads a closed pipe
-        assertEquals(0, seen.size)
+        val transport = RtcTransport(Carrier(), "webrtc:room") { ended += 1 }
+        transport.start({ bytes, n -> seen.add(bytes.copyOf(n)) }, {})
 
         transport.close()
+        transport.close()                   // idempotent: one close, one finished
         assertEquals(1, ended)
+        transport.received(byteArrayOf(9))  // dropped: nothing reads a closed pipe
+        assertEquals(0, seen.size)
     }
 
     @Test fun aFailedSendEndsTheSessionInsteadOfLosingARecord() {

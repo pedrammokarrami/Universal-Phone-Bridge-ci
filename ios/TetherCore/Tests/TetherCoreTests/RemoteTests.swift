@@ -239,8 +239,11 @@ final class RemoteTests: XCTestCase {
         XCTAssertNil(RtcSignal.parse("{\"t\":\"rtc\",\"v\":2,\"kind\":\"offer\",\"sdp\":\"x\"}"))
         XCTAssertNil(RtcSignal.parse("{\"t\":\"peer\",\"state\":\"joined\"}"))
         XCTAssertNil(RtcSignal.parse("not json"))
+        // One character over the SDP limit, and a frame the server would refuse outright.
         XCTAssertNil(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"offer\",\"sdp\":\"" +
-            String(repeating: "x", count: RtcSignal.maxSDP) + "\"}"))
+            String(repeating: "x", count: RtcSignal.maxSDP + 1) + "\"}"))
+        XCTAssertNil(RtcSignal.parse("{\"t\":\"rtc\",\"v\":1,\"kind\":\"offer\",\"sdp\":\"" +
+            String(repeating: "x", count: RtcSignal.maxText) + "\"}"))
     }
 
     func testRtcPathPolicyGatewayAndClient() {
