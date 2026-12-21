@@ -352,9 +352,9 @@ struct LinkView: View {
                     : String(localized: "Connected over the internet")
             }
             return String(localized: "Bluetooth is connected (remote standing by)")
-        case .connecting, .handshaking: String(localized: "Connecting…")
-        case .searching: String(localized: "Waiting for Bluetooth or the internet")
-        default: String(localized: "Not connected")
+        case .connecting, .handshaking: return String(localized: "Connecting…")
+        case .searching: return String(localized: "Waiting for Bluetooth or the internet")
+        default: return String(localized: "Not connected")
         }
     }
 }

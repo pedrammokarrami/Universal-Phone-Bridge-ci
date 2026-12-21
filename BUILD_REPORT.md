@@ -140,6 +140,23 @@ Baseline for this phase: `10f45cb` (all seven remote jobs green). Checkpoint:
 
 ## 5. Limits and remaining work (honest)
 
+### 5a. After the WebRTC phase (commits `24b9ef7` … `38a8597`)
+
+| What | Status | Why / next step |
+| --- | --- | --- |
+| Data channel carrier in both apps | **Built and wired; device BLOCKED** | Compiles against the real stacks (Android `assembleRelease`, Apple app build); an ICE connection needs hardware |
+| Voice | **Sealed Tether audio records over the data channel; device BLOCKED** | No DTLS-SRTP track by design (protocol/REMOTE.md §6.4) |
+| DTLS-SRTP media track | **Not adopted** | Would need `RECORD_AUDIO`; the app captures/injects call audio through its privileged helper, and a second audio route would echo |
+| TURN relay actually used | **Config only** | `/v1/turn` answers are tested; a relayed allocation needs a public host, a certificate and two networks |
+| Network change mid-session | **Wiring tested, device BLOCKED** | `restartIce()` is asserted in `RemoteGatewayTest`; real candidates need hardware |
+| Android ↔ Android over the internet | **Not implemented** | The Android client app (`android/client`) still has the BLE link only; the shared rules and the server are ready, the client's remote controller is the next piece of work |
+| Push (APNs/PushKit) on a device | **BLOCKED** | Needs an Apple Developer account, a `.p8` key and an iPhone |
+| Signed APK with the owner's keystore | **BLOCKED** | No keystore secret in this repository; the RC workflow builds and uploads an APK, debug-signed, and says so in its name |
+| Store-signed IPA | **BLOCKED** | Needs the owner's Apple signing identity; the RC workflow uploads an unsigned IPA for sideloading instead |
+| Battery / data measurement | **Not measured** | No device; the method and what to record are in `docs/device-matrix.md` |
+
+### 5b. Before the WebRTC phase
+
 1. Remote mode is now wired into the Android app (`RemoteSettings`, `RemoteApi`,
    `RemoteGateway`, `LinkService`, Pairing screen remote card) and the iOS app
    (`TetherLink` remote transport, Keychain `RemoteConfigStore`, pairing view,
@@ -166,26 +183,46 @@ Baseline for this phase: `10f45cb` (all seven remote jobs green). Checkpoint:
 
 ## 6. Artifacts produced
 
-- **APKs**: none on this feature branch. The full Android job that builds the
-  release APKs (`Tether-A54-1.3.8-debug-signed.apk`,
-  `Tether-Client-1.3.8-debug-signed.apk`) only runs in `ci.yml` on `main` or a
-  pull request, and it is signed with the CI debug key, not a project-owned
-  release keystore (no keystore/secret was available here); a release-signed APK
-  remains BLOCKED.
-- **Android remote test reports**: the failed run 50703586783 uploaded
-  `android-remote-reports` (10.3 KB, digest
-  `sha256:509273764b326472058bf75b6ea43e547d02ef6e5c17032704824663a07c562f`);
-  the passing run 50704726139 uploads them only on failure.
-- **IPA**: no signed IPA. The Apple job builds the unsigned simulator target
-  and runs `RemotePairingModelTests` on a simulator; the Swift package
-  (`TetherCore`) remote tests pass on Linux and macOS. Signing with an Apple
-  Developer certificate/profile remains BLOCKED.
+- **Android release APK** (this phase): the `Remote release candidate` workflow builds
+  `:app:assembleRelease` and uploads `Tether-remote-<sha>-debug-signed.apk` with its
+  SHA-256 and the certificate the APK actually carries. It is signed with the CI debug
+  key because the repository has no release keystore: installable for testing, **not**
+  a store release. Job 156625234988 passed on `dae1af1` (4m 9s).
+- **Android remote test reports**: uploaded on failure only (`android-remote-reports`).
+- **iPhone**: the `Remote release candidate` workflow packages an unsigned IPA
+  (`Tether-remote-<sha>-unsigned.ipa`, sideloaded with the user's own Apple ID, exactly
+  as `release.yml` does on a tag). A store-signed IPA needs the owner's Apple signing
+  identity and profile; that stays BLOCKED.
 - **Docker image**: `deploy/signaling.Dockerfile` built and booted in CI
-  (156461509858); it is not pushed to a registry by this workflow.
+  (job 156627689378 on `38a8597`); it is not pushed to a registry by this workflow.
 - **Coturn**: the template started as a real coturn process and answered a STUN
-  Binding request (156461509755).
+  Binding request (job 156627689413).
 - **Story of the GitHub repo**: it was created empty under
   `pedrammokarrami/Universal-Phone-Bridge` and the full Tether history plus the
   feature commits were pushed; the upstream repository was never written to. The
   public mirror `pedrammokarrami/Universal-Phone-Bridge-ci` holds the same
   `feature/remote-app-integration` branch and is where CI runs.
+
+## 7. What changed in this phase (files)
+
+| Area | Files |
+| --- | --- |
+| Protocol | `protocol/REMOTE.md` (§6 rewritten: messages, limits, decision, ICE/TURN, voice) |
+| Server | `server/signaling/server_test.go` (RTC relay test; nothing to change in the server itself — it was already content-blind) |
+| Kotlin core | `core/.../remote/Rtc.kt` (new), `core/src/test/.../RtcTest.kt` (new) |
+| Android app | `link/Carrier.kt`, `link/TurnConfig.kt`, `link/RemoteRtc.kt` (all new), `link/RemoteGateway.kt`, `link/LinkService.kt`, `TetherApp.kt`, `build.gradle.kts`; tests `RtcTransportTest.kt`, `TurnConfigTest.kt`, `RemoteGatewayTest.kt` |
+| Swift core | `TetherCore/Sources/TetherCore/Rtc.swift`, `RemoteCarrier.swift`, `RemoteTiming.swift` (new); `TetherLink.swift`; `Tests/.../RemoteTests.swift` |
+| iPhone app | `Tether/Remote/RemoteWebRTC.swift` (new), `Model/AppModel.swift`, `Views/LinkViews.swift`, `ios/project.yml` (WebRTC package) |
+| CI | `.github/workflows/remote.yml` (new tests), `.github/workflows/remote-rc.yml` (new) |
+| Docs | `docs/production-readiness.md` (new), `docs/device-matrix.md` (new), this report |
+
+## 8. Regression coverage
+
+Everything the earlier phases proved still runs on every push: Tether's own unit
+suites in `:core:test`, `RemoteTest`, `RemoteSettingsTest`, `RemotePairScreenTest`,
+`RemoteGatewayTest`, the Go race suite, `swift test --filter RemoteTests`, the coturn
+startup and the signaling image build. Local mode is untouched by construction: the
+new code only runs when a remote room is configured and a peer joins, and the
+Bluetooth path keeps its own transports (`l2cap`/`gatt`) and its own policy
+(`TransportPolicy`, local first).
+
