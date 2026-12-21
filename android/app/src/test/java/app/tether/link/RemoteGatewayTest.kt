@@ -188,6 +188,8 @@ class RemoteGatewayTest {
             gateway.start()
             assertTrue(opened.await(5, TimeUnit.SECONDS))
             val carrier = carriers.poll(5, TimeUnit.SECONDS) ?: error("no carrier was offered")
+            // The factory hands the carrier over before the gateway calls start() on it.
+            waitFor { carrier.offered }
             assertTrue("the gateway must offer", carrier.offered)
             assertEquals(1, carrier.ice.size)
 
@@ -288,7 +290,7 @@ class RemoteGatewayTest {
         val ice = ArrayList<IceServerConfig>()
         val sent = LinkedBlockingQueue<ByteArray>()
         val restarts = LinkedBlockingQueue<Boolean>()
-        var offered = false
+        @Volatile var offered = false
         @Volatile override var state: String = "new"
 
         override fun start(ice: List<IceServerConfig>, offer: Boolean) {
