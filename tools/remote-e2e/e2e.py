@@ -696,6 +696,9 @@ def check_turn_allocations(room: str, secret: str, http: requests.Session) -> No
             cmd = [
                 "turnutils_uclient",
                 "-c",
+                # Send/Data indications instead of ChannelBind: TURN permission + relayed echo to the peer is
+                # what is proven here.
+                "-s",
                 "-X",
                 "-n",
                 "3",

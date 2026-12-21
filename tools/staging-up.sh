@@ -22,6 +22,11 @@ if [ ! -f "$STAGING/.env" ]; then
   secret=$(openssl rand -base64 32 | tr -d '\n')
   sed "s|^TURN_SECRET=.*|TURN_SECRET=$secret|" "$STAGING/.env.example" > "$STAGING/.env"
   chmod 600 "$STAGING/.env"
+  # Compose reads deploy/staging/.env even for `logs`/`down` (no --env-file): it must be readable by the user
+  # that runs the e2e/teardown, not only by root (this script is run with sudo in CI).
+  if [ -n "${SUDO_USER:-}" ] && id "$SUDO_USER" >/dev/null 2>&1; then
+    chown "$SUDO_USER":"$(id -gn "$SUDO_USER")" "$STAGING/.env" 2>/dev/null || true
+  fi
   echo "staging: wrote $STAGING/.env with a throw-away TURN secret"
 fi
 
@@ -86,6 +91,9 @@ if [ "$ok" != 1 ]; then
   exit 1
 fi
 chmod 644 "$STAGING/ca/root.crt"
+if [ -n "${SUDO_USER:-}" ] && id "$SUDO_USER" >/dev/null 2>&1; then
+  chown -R "$SUDO_USER":"$(id -gn "$SUDO_USER")" "$STAGING/ca" "$STAGING/certs" 2>/dev/null || true
+fi
 
 # Verified through the internal CA: this is the exact request the apps and the e2e make.
 curl -fsS --max-time 5 --cacert "$STAGING/ca/root.crt" https://staging.tether.test:8443/healthz
