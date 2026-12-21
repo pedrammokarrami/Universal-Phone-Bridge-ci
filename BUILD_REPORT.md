@@ -200,6 +200,32 @@ Artifacts uploaded by the Android RC job: `android-release-b322edc…` (56.7 MB:
 certificates, `SIGNING-<sha>.txt` and SHA-256 sums). The iOS sources were not changed in this mission; the Apple
 jobs prove the same remote protocol code builds and its pairing model tests pass alongside the Android client.
 
+### 3d. Android client production validation (`feature/android-remote-client`, validation cycle)
+
+Baseline for this cycle: `084b99b` (head of the Android client phase). Backup branch:
+`backup/pre-production-validation-2026-12-21` (local, at `084b99b`). Work stays on
+`feature/android-remote-client`; `main` is unchanged (`9f3ef2a`); nothing merged, nothing deployed.
+See [PRODUCTION_READINESS_REPORT.md](PRODUCTION_READINESS_REPORT.md),
+[REAL_DEVICE_VALIDATION_REPORT.md](REAL_DEVICE_VALIDATION_REPORT.md) and
+[STAGING_DEPLOYMENT_GUIDE.md](STAGING_DEPLOYMENT_GUIDE.md).
+
+PASS / FAIL / BLOCKED matrix for this cycle:
+
+| # | Scope | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 | Repo/CI audit, failures resolved, artifacts and checksums verified | **PASS** (automated CI) | Final CI run below; every failure in this cycle was fixed and re-verified (`ClientLink.scheduler` property, Go `url` shadowing, Ubuntu `coturn` on 3478 + coturn readiness line, test fixes in `TransportSwitchIntegrationTest`/`RemoteAudioTransportTest`, e2e old-session counter, 0600 `.env` not needed for logs) |
+| 2 | Bluetooth/Remote actual transport switching, shared session/state, recovery, cleanup, integration tests (not policy-only) | **PASS (automated)**; device **BLOCKED** | New `LinkSwitch`/`LinkCarrier` used by `ClientLink` and `RemoteClient`; `TransportSwitchIntegrationTest` drives it with two real `CentralSession`s over in-memory wires (real handshake + sealed records) through local preference, 10 s remote takeover, call keeping remote, local replacement, remote loss recovery, local takeover, stop/unpair and expired pairing |
+| 3 | Isolated staging environment: HTTPS, WSS, coturn STUN/TURN UDP+TCP, TLS certs, single-use tickets, device auth, expiry/rotation, monitoring + structured logs without secrets; blockers documented, scripts reproducible | **PASS (loopback staging in CI)**; public staging host **BLOCKED** | `deploy/staging/` compose + Caddy internal CA, `tools/staging-up.sh`/`staging-down.sh`, `STAGING_DEPLOYMENT_GUIDE.md`; CI job `Staging stack and real WebRTC end-to-end`; blocker: no domain/DNS/public host/hosting account |
+| 4 | Real WebRTC: SDP offer/answer, ICE, STUN, TURN relay allocation, DataChannel, DC failure detection, WebSocket fallback, fresh-ticket reconnect, network switching, duplicate/replay protection — actual connections | **PASS (real aiortc + real coturn + real signaling in staging CI)**; device Wi-Fi↔cellular **BLOCKED** | `tools/remote-e2e/e2e.py` (see its PASS lines in the CI job log): host + STUN `srflx` + TURN `relay` candidates, trickled `ice` relayed verbatim, ICE/DTLS/SCTP DataChannel, Tether handshake + sealed records over DC, DataChannel close detected → new session over relay, reconnect with fresh tickets, old-session record refused, duplicate dropped, secret rotation 401, TURN allocations UDP and TCP via `turnutils_uclient` |
+| 5 | Audio: bidirectional sealed audio, auth/replay, ordering/loss, jitter buffer, recovery after reconnect, measurements; device audio only with device evidence | **PASS (JVM transport measurements)**; device **BLOCKED** | `RemoteAudioTransportTest` (real handshake/AES-GCM): 200 Opus frames each way, drop-late above 4 KiB, reconnect recovery, 3,000 frames under 5 % loss / 2 % duplicates / 3 % swaps, strict replay rejection, tamper/old-session/wrong-direction auth failure, 200 ms gap concealment; artifact `remote-audio-metrics` (`remote-audio-metrics.properties`) |
+| 6 | Device test matrix (Android↔Android, Android↔iOS, iOS↔iOS, Wi-Fi↔Wi-Fi, Wi-Fi↔cellular, NATs, Bluetooth fallback); no fabricated results; testing package ready | **BLOCKED / NOT RUN** (no devices) | `docs/device-matrix.md` (18 rows NOT RUN/BLOCKED), `docs/DEVICE_TEST_PROCEDURE.md`, `tools/device-remote-test.sh`, `REAL_DEVICE_VALIDATION_REPORT.md` |
+| 7 | Release engineering: debug APK, release APK, owner-keystore signed workflow, SHA-256; iOS simulator build, unsigned IPA, signed archive/TestFlight workflow, APNs docs; no invented credentials | **PASS (debug/release/unsigned builds)**; signed APK / signed IPA / TestFlight / APNs **BLOCKED** (no owner secrets) | `remote-rc.yml` `Android debug APKs` + release APKs; `release-signed.yml` (owner keystore only, `apksigner` cert check, SHA-256, names missing secret); `ios-signed.yml` + `ios/ExportOptions.plist`; `docs/IOS_SIGNING.md`, `docs/APNS_SETUP.md` |
+| 8 | Security audit: pairing, one-time tickets, token expiry, replay, rotation, revocation, TURN credential expiry, relay privacy, session isolation, no secrets in logs; regression tests | **PASS (automated rows)**; device rows **BLOCKED** | `server/signaling/metrics_test.go` (logs/metrics hold no secret, ticket, SDP, Authorization or body; counters for drops/rate limits/wake outcomes/TURN; rooms isolated; TURN credentials expire, scoped, bounded); `RemoteAudioTransportTest` replay/duplicate/tamper tests; staging e2e replay/rotation/401/log/metrics checks; `docs/remote-security-audit.md` rows 1–9, 15 |
+| 9 | Deliverables: updated/created reports with exact commits, CI job ids, artifacts, commands, real evidence | **PASS** | `BUILD_REPORT.md` (this section), `PRODUCTION_READINESS_REPORT.md`, `REAL_DEVICE_VALIDATION_REPORT.md`, `STAGING_DEPLOYMENT_GUIDE.md`, updated `docs/remote-*.md`, `docs/device-matrix.md`, `docs/remote-release.md`, `docs/production-readiness.md` |
+| 10 | Git policy: work on `feature/android-remote-client` (or child), backup before risky changes, commit and push, keep `main` unchanged, no merge, no deploy | **PASS** | Commits `9bd933d`, `132ace0`, `8c206b1`, `9c7e3d4`, `bda5005` pushed to `origin` and `ci`; backup branch at `084b99b`; `main` untouched; no PR/merge/deploy |
+
+FINAL_VALIDATION_CI_TABLE
+
 ## 4. Real test coverage by category
 
 | Category | Covered by a real command here? | Evidence |
@@ -246,12 +272,15 @@ jobs prove the same remote protocol code builds and its pairing model tests pass
 | Android client remote link (join, pairing, data channel or relay, fallback, reconnect) | **Implemented; automated tests below** | Real Android ↔ Android and Android ↔ iOS sessions need two phones and a hosted server |
 | Remote room settings from the QR code, local-only pairing clears it, unpair forgets it | **Implemented; Robolectric test** | A real QR scan needs a camera and a phone |
 | Shared `:remote` module (signaling API, settings, TURN, WebRTC carrier) used by app and client | **Done; module tests pass** | — |
-| Audio over remote (sealed Tether audio records, no DTLS-SRTP track) | **Documented; device BLOCKED** | `docs/remote-audio-network.md`; heard audio, quality, latency and data usage need devices |
-| Security audit (pairing, replay, rotation, expiry, revocation, relay privacy, ICE credentials, network change, reconnect) | **Audited; automated rows PASS, device rows BLOCKED** | `docs/remote-security-audit.md`; capture at a real relay and a real network hand-over need devices |
-| Signed release APK with the owner's keystore | **BLOCKED** | No `TETHER_*` keystore secrets; the RC workflow builds debug-signed APKs of both apps and says so |
-| Store-signed IPA / Apple Developer account / APNs `.p8` | **BLOCKED** | Needs the owner's Apple credentials; unsigned IPA is built and sideloadable |
-| Real WebRTC data channel and TURN allocation | **BLOCKED (device)** | The app and client link the real stack and pass CI builds; no device ran ICE/TURN |
-| TLS certificate and DNS for the signaling server; deploy | **BLOCKED / not done by design** | Needs a domain and ports 80/443; no deploy without approval |
+| Transport switching (local ↔ remote, calls, loss, cleanup, expired pairing) | **PASS (automated integration)** | `LinkSwitch` shared by `ClientLink`/`RemoteClient`; `TransportSwitchIntegrationTest` over two real `CentralSession`s and in-memory wires; real phones **BLOCKED** (device rows R4/R6/R16) |
+| Audio over remote (sealed Tether audio records, no DTLS-SRTP track) | **JVM transport measurements PASS; device BLOCKED** | `RemoteAudioTransportTest` (bidirectional 200 opus frames, drop-late, reconnect recovery, loss/reordering/duplicates/replay, 200 ms gap concealment); measurements uploaded as `remote-audio-metrics`; audible audio, quality, latency, mic permission and data usage need devices (`docs/remote-audio-network.md`) |
+| Security audit (pairing, replay, rotation, expiry, revocation, relay privacy, ICE credentials, logs/metrics, network change, reconnect) | **Audited; automated rows PASS, device rows BLOCKED** | `docs/remote-security-audit.md` (rows 1–9, 15); `server/signaling/metrics_test.go`, `RemoteAudioTransportTest`, staging end-to-end; capture at a public relay and a real network hand-over need devices |
+| Staging environment (HTTPS, WSS, coturn STUN/TURN UDP+TCP, TLS via Caddy internal CA, tickets, rotation, metrics/logs) | **PASS (isolated loopback staging in CI)**; public staging host **BLOCKED** | `deploy/staging/`, `tools/staging-up.sh`, `tools/staging-down.sh`, `STAGING_DEPLOYMENT_GUIDE.md`, CI job `Staging stack and real WebRTC end-to-end`; no domain/DNS/host credentials |
+| Real WebRTC data channel and TURN allocation | **PASS (real aiortc peers + real coturn in staging CI)**; device **BLOCKED** | `tools/remote-e2e/e2e.py` (offer/answer, host+`srflx`+`relay` candidates, ICE/DTLS/SCTP DataChannel, `use dc`, DataChannel loss → relay, fresh-ticket reconnect, TURN UDP+TCP `turnutils_uclient`); no phone ran ICE/TURN |
+| Signed release APK with the owner's keystore | **Workflow ready; BLOCKED** | `.github/workflows/release-signed.yml` requires `TETHER_*` secrets, verifies with `apksigner`; RC workflow builds debug-signed APKs of both apps and says so |
+| Store-signed IPA / TestFlight / Apple Developer account / APNs `.p8` | **Workflow ready; BLOCKED** | `.github/workflows/ios-signed.yml`, `ios/ExportOptions.plist`, `docs/IOS_SIGNING.md`, `docs/APNS_SETUP.md`; unsigned IPA is built and sideloadable |
+| TLS certificate and DNS for a public signaling server; deploy | **BLOCKED / not done by design** | Needs a domain and ports 80/443; no deploy without approval; loopback HTTPS is proven in CI with Caddy's internal CA |
+| Device matrix (18 rows) | **NOT RUN / BLOCKED (no devices)** | `docs/device-matrix.md`, `docs/DEVICE_TEST_PROCEDURE.md`, `tools/device-remote-test.sh`, `REAL_DEVICE_VALIDATION_REPORT.md` |
 
 ### 5b. Before the WebRTC phase
 

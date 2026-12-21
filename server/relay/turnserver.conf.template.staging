@@ -1,6 +1,7 @@
 # coturn for the one-host staging stack (deploy/staging/docker-compose.yml).
-# Like server/relay/turnserver.conf.template, but loopback peers are allowed so TURN relay allocations
-# can be proven on a single host (the production template refuses 127.0.0.1 as a peer).
+# Same as server/relay/turnserver.conf.template, but loopback peers are allowed so TURN relay allocations
+# can be proven on a single host (coturn denies 127.x.x.x peers by default; the production template
+# also denies the private ranges for LAN privacy).
 realm=__TURN_REALM__
 listening-port=3478
 tls-listening-port=5349
@@ -11,7 +12,10 @@ static-auth-secret=__TURN_SECRET__
 fingerprint
 stale-nonce=600
 no-cli
+# coturn refuses allow-loopback-peers together with an empty cli-password; the CLI itself stays off.
+cli-password=staging-loopback-cli
 no-multicast-peers
+allow-loopback-peers
 no-tlsv1_2
 mobility
 max-bps=1000000

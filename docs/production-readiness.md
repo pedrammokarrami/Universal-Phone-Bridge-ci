@@ -43,10 +43,16 @@ library (`android/remote`) used by both the phone app and the client. Details an
 
 - [ANDROID-CLIENT.md](ANDROID-CLIENT.md) § Remote mode
 - [remote-security-audit.md](remote-security-audit.md) (phase 4: pairing, replay, rotation, expiry,
-  revocation, relay privacy, ICE credentials, network change, disconnect recovery)
+  revocation, relay privacy, ICE credentials, network change, disconnect recovery, plus logs/metrics privacy)
 - [remote-audio-network.md](remote-audio-network.md) (phase 3: sealed audio records, receive/send
-  paths, permissions, data and latency expectations)
+  paths, permissions, data and latency expectations; JVM transport measurements in `remote-audio-metrics`)
 - [device-matrix.md](device-matrix.md) (rows for the Android client; every device row stays
-  BLOCKED/Not run without two phones)
-- [BUILD_REPORT.md](../BUILD_REPORT.md) § 3c (PASS/FAIL/BLOCKED matrix and the exact remaining
+  NOT RUN/BLOCKED without two phones; procedure in [DEVICE_TEST_PROCEDURE.md](DEVICE_TEST_PROCEDURE.md))
+- [remote-release.md](remote-release.md) (debug APKs, owner-keystore signing workflow, iOS signing/TestFlight
+  workflow, APNs setup: [APNS_SETUP.md](APNS_SETUP.md), [IOS_SIGNING.md](IOS_SIGNING.md))
+- [STAGING_DEPLOYMENT_GUIDE.md](../STAGING_DEPLOYMENT_GUIDE.md) (loopback staging stack with Caddy internal CA,
+  signaling, coturn and the real-WebRTC end-to-end; the public staging host is blocked on a domain/host)
+- [REAL_DEVICE_VALIDATION_REPORT.md](../REAL_DEVICE_VALIDATION_REPORT.md) (device rows and honest blockers)
+- [PRODUCTION_READINESS_REPORT.md](../PRODUCTION_READINESS_REPORT.md) (final PASS/FAIL/BLOCKED assessment)
+- [BUILD_REPORT.md](../BUILD_REPORT.md) § 3c and § 3d (PASS/FAIL/BLOCKED matrix and the exact remaining
   blockers)

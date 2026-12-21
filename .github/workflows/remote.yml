@@ -164,6 +164,11 @@ jobs:
         run: |
           TURN_SECRET=staging-logs docker compose -f deploy/staging/docker-compose.yml logs --no-color signaling > staging-signaling.log 2>&1 || true
           if [ -f staging-signaling.log ]; then wc -l staging-signaling.log; fi
+      - name: Stack logs on failure
+        if: failure()
+        run: |
+          TURN_SECRET=staging-logs docker compose -f deploy/staging/docker-compose.yml logs --no-color --tail 200 > staging-stack.log 2>&1 || true
+          tail -n 80 staging-stack.log || true
       - name: Upload staging evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -171,6 +176,7 @@ jobs:
           name: staging-e2e-evidence
           path: |
             staging-signaling.log
+            staging-stack.log
             deploy/staging/ca/root.crt
           if-no-files-found: warn
           retention-days: 14

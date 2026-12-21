@@ -658,6 +658,28 @@ def wire_channel(state: dict, channel) -> None:
 # ---------------------------------------------------------------- TURN relay allocations
 
 
+def compose_logs(service: str, lines: int = 40) -> str:
+    """The last lines of a staging container's log (safe fields; the root-owned .env is not read)."""
+    cmd = [
+        "docker",
+        "compose",
+        "-f",
+        os.path.join(ROOT, "deploy", "staging", "docker-compose.yml"),
+        "logs",
+        "--no-color",
+        "--tail",
+        str(lines),
+        service,
+    ]
+    env = dict(os.environ)
+    env["TURN_SECRET"] = "staging-logs-safe-value"
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=env)
+    except Exception as exc:  # noqa: BLE001 - diagnostics only
+        return f"(could not read the {service} log: {exc})"
+    return (result.stdout + result.stderr)[-4000:]
+
+
 def check_turn_allocations(room: str, secret: str, http: requests.Session) -> None:
     creds = turn_credentials(http, room, secret)
     try:
@@ -697,7 +719,10 @@ def check_turn_allocations(room: str, secret: str, http: requests.Session) -> No
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
             if result.returncode != 0:
                 tail = (result.stdout + "\n" + result.stderr)[-1200:]
-                fail(f"turnutils_uclient {label} allocation failed (exit {result.returncode}):\n{tail}")
+                fail(
+                    f"turnutils_uclient {label} allocation failed (exit {result.returncode}):\n{tail}\n"
+                    f"coturn log:\n{compose_logs('coturn')}"
+                )
             pass_line(f"TURN allocation and relayed echo over {label} with TURN REST credentials")
     finally:
         peer.terminate()
@@ -1127,26 +1152,7 @@ def check_logs_and_metrics(metrics_text: str) -> None:
         if text and text in metrics_text:
             fail(f"/metrics holds a secret, a ticket, a marker or an SDP ({text!r})")
 
-    compose = [
-        "docker",
-        "compose",
-        "-f",
-        os.path.join(ROOT, "deploy", "staging", "docker-compose.yml"),
-        "logs",
-        "--no-color",
-        "signaling",
-    ]
-    try:
-        # The .env (0600, written by the root-run staging-up.sh) is not needed for logs: compose only wants a
-        # value to interpolate TURN_SECRET, and the running containers already carry the real one.
-        env = dict(os.environ)
-        env["TURN_SECRET"] = "staging-logs-safe-value"
-        result = subprocess.run(compose, capture_output=True, text=True, timeout=30, env=env)
-    except FileNotFoundError:
-        fail("docker is required to read the signaling logs")
-    if result.returncode != 0:
-        fail(f"reading the signaling logs failed: {result.stderr[-500:]}")
-    logs = result.stdout
+    logs = compose_logs("signaling", lines=2000)
     for need in (
         "msg=http",
         "route=/v1/ws",

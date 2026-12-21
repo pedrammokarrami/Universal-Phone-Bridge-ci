@@ -25,8 +25,8 @@ Files:
 - `deploy/staging/Caddyfile` — `https://staging.tether.test:8443` with `tls internal` (Caddy's private CA),
   proxies `/healthz`, `/metrics` and `/v1/*` to `127.0.0.1:8080`, no access log.
 - `server/relay/turnserver.conf.template.staging` — the real coturn template with `use-auth-secret`,
-  `static-auth-secret=__TURN_SECRET__`, bounded relay ports, but with loopback peers allowed (a one-host staging
-  relay has to relay to `127.0.0.1`).
+  `static-auth-secret=__TURN_SECRET__`, bounded relay ports, `allow-loopback-peers` (coturn refuses loopback
+  peers by default; a one-host staging relay has to relay to `127.0.0.1`).
 - `deploy/staging/.env.example` — defaults; `tools/staging-up.sh` generates `deploy/staging/.env` (0600) with a
   throw-away `TURN_SECRET` if it is missing. `.env`, `ca/` and `certs/` are git-ignored.
 - `tools/staging-up.sh` / `tools/staging-down.sh` — start, verify and tear down.

@@ -59,6 +59,13 @@ WebRTC SDK the phone app already used. `NOTICE` lists them (WebRTC SDK added thi
 (no network tooling or account for it); OkHttp 4.12.0 is the version the fork started with, and the WebRTC SDK
 version is pinned in `android/remote/build.gradle.kts`.
 
+The staging end-to-end in CI uses tools and test-only Python packages that are **not shipped in the apps**:
+`coturn`'s `turnutils_uclient` / `turnutils_peer` (installed by apt in the CI job) and the PyPI packages in
+`tools/remote-e2e/requirements.txt` (`aiortc` 1.18.x, `websockets` 12.x, `requests` 2.x, with their transitive
+`aioice`, `av`, `cryptography`, `pyee`, `pylibsrtp`, `pyopenssl`, `ifaddr`, `dnspython`; BSD-3-Clause and
+Apache-2.0 licences). They are pinned by the version ranges in that file and only run in the
+`Staging stack and real WebRTC end-to-end` job.
+
 ## Build reproducibility
 
 - Gradle wrapper and Kotlin/AGP versions come from the repository; dependency versions are pinned in the build
