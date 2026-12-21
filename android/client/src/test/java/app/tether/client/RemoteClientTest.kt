@@ -213,7 +213,9 @@ class RemoteClientTest {
             ws.get()!!.send("{\"t\":\"peer\",\"state\":\"joined\"}")
             assertEquals("ws", ev.ups.poll(5, TimeUnit.SECONDS))
             assertEquals("linked", remote.phase)
-            assertTrue("the second HELLO was a resume HELLO", gateway.up && !gateway.pairMode)
+            // The client is up as soon as the phone's FIN arrives; the phone marks its own side up right after sending it.
+            waitFor(what = "the phone's resume handshake") { gateway.up }
+            assertTrue("the second HELLO was a resume HELLO", !gateway.pairMode)
 
             // The HTTP contract: join as a client, then the WebSocket with the ticket in a header.
             val join = server.takeRequest(2, TimeUnit.SECONDS)
