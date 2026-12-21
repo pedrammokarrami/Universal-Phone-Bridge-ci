@@ -81,5 +81,5 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.87")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0") // real HTTP and WebSocket gateway tests
+    testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1") // real HTTP and WebSocket gateway tests
 }
