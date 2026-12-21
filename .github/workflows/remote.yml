@@ -145,7 +145,11 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install coturn tools (turnutils_uclient and turnutils_peer)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends coturn
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends coturn
+          # The Ubuntu package starts its own coturn on 3478; the staging stack runs its own instance on loopback.
+          sudo systemctl stop coturn || true
+          sudo systemctl disable coturn || true
       - name: Start the loopback staging stack (Caddy internal CA, signaling, coturn)
         run: sudo sh tools/staging-up.sh
       - name: Python WebRTC dependencies

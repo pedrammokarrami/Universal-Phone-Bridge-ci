@@ -25,6 +25,12 @@ if [ ! -f "$STAGING/.env" ]; then
   echo "staging: wrote $STAGING/.env with a throw-away TURN secret"
 fi
 
+if ss -lntu 2>/dev/null | grep -qE '[:.]3478[[:space:]]'; then
+  echo "staging: port 3478 is already in use (often the system coturn package); stop it first: sudo systemctl stop coturn" >&2
+  ss -lntu 2>/dev/null | grep -E '[:.]3478[[:space:]]' >&2 || true
+  exit 1
+fi
+
 # staging.tether.test must resolve to loopback on this host (Caddy cert, TURN and the test client).
 if ! grep -qE '^[[:space:]]*127\.0\.0\.1[[:space:]].*staging\.tether\.test' /etc/hosts; then
   printf '127.0.0.1 staging.tether.test\n' >> /etc/hosts

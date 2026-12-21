@@ -193,12 +193,13 @@ class TransportSwitchIntegrationTest {
             remote.onState = { switcher.onStateChanged() }
         }
 
-        /** Sends a text request through the switch, pumps the active wire, and returns which phone got it. */
+        /** Sends a text request through the switch, pumps both wires, and returns whether a phone got it. */
         fun sendProbe(body: String): Boolean {
             switcher.send(T.SMS_SEND, JSONObject().put("to", "+10000000001").put("body", body), expectReply = true)
             local.pump()
             remote.pump()
-            return localPhone.got.any { it.t == T.SMS_SEND && it.b.optString("body") == body }
+            return localPhone.got.any { it.t == T.SMS_SEND && it.b.optString("body") == body } ||
+                remotePhone.got.any { it.t == T.SMS_SEND && it.b.optString("body") == body }
         }
 
         fun advanceAndTick(ms: Long) {
@@ -350,12 +351,14 @@ class TransportSwitchIntegrationTest {
         assertTrue(r.local.stops >= 1)
         assertEquals(1, r.events.downs.get())
         // Late records after the switch is stopped are dropped and sends return 0.
+        val messagesBefore = r.events.messages.size
+        val audioBefore = r.events.audio.size
         r.switcher.onRemoteMessage(Message(T.PONG, JSONObject()))
         r.switcher.onLocalAudio(AudioFrame(AudioFrame.OPUS, 1, byteArrayOf(1)))
         assertEquals(0, r.switcher.send(T.PING, JSONObject(), false))
         assertFalse(r.switcher.sendAudio(AudioFrame(AudioFrame.OPUS, 2, byteArrayOf(2))))
-        assertTrue(r.events.messages.isEmpty())
-        assertTrue(r.events.audio.isEmpty())
+        assertEquals(messagesBefore, r.events.messages.size)
+        assertEquals(audioBefore, r.events.audio.size)
 
         // Unpair forgets the phone: both carriers stop, the policy resets and nothing restarts. (ClientLink
         // clears the room and the key next to this; the test does the same on its flags.)

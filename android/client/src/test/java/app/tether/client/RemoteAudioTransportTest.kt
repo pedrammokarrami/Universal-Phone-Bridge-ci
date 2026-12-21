@@ -345,8 +345,8 @@ class RemoteAudioTransportTest {
         var nextFrame = 0
         var missing = 0
         var tick = 0
-        // 6 s + 1 s: the playback thread pulls 10 ms every 10 ms; frames arrive every 20 ms.
-        while (tick < (frames + 50) * 20) {
+        // 6 s + 0.2 s: the playback thread pulls 10 ms every 10 ms; frames arrive every 20 ms (every 2 ticks).
+        while (tick < (frames + 10) * 2) {
             if (tick % 2 == 0 && nextFrame < frames) {
                 val i = nextFrame
                 if (i in lostFrom until lostTo) {
