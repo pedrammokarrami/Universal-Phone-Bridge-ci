@@ -37,9 +37,10 @@ or delay traffic or deny service, but cannot read or forge a record.
 
 ## Known limits and residual risks
 
-- **No device run.** Every row above is proven by unit tests, real local HTTP/WebSocket servers and builds of
-  both apps, not by two physical phones. Rows that need devices, a public host or accounts remain BLOCKED in
-  `docs/device-matrix.md`.
+- **No device run.** Every row above is proven by unit tests, real local HTTP/WebSocket servers, the loopback
+  staging stack (Caddy internal CA, real signaling server, real coturn and real aiortc WebRTC peers) and builds
+  of both apps, not by two physical phones. Rows that need devices, a public host or accounts remain BLOCKED in
+  `docs/device-matrix.md` and `REAL_DEVICE_VALIDATION_REPORT.md`.
 - **TLS is the platform's.** The apps use OkHttp's default `SSLSocketFactory` and system trust store; no
   certificate pinning. A trusted CA compromise or a user-installed CA can read the room secret in transit (not the
   content, which is end-to-end sealed). TLS 1.2+ is the protocol requirement; the server terminates TLS behind a

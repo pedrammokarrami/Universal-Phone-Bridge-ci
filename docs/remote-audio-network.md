@@ -138,6 +138,17 @@ the Link screen, from `CentralSession` ping/pong), call audio latency with the p
 The JVM measurements are transport-level only (sealing/opening, the pipe backlog, the record counter, the
 playout buffer); they are not microphone, speaker or radio evidence and do not mark any device row PASS.
 
+In the final CI run on commit `e09c52c` the measurements were uploaded as artifact `remote-audio-metrics`
+(artifact id 17434793881, digest `sha256:fb11af1971635d8ca2d40e03f2e9dce5f261fbbfcb08ea83205ef11a84486628`,
+584 bytes). Its keys: `opus.*` (frames each way, bytes, `session.frame_roundtrip_us_mean`),
+`droplate.dropped_of_80`, `reconnect.*` (recovery ms, frames after reconnect), `sealed.*` (record bytes
+min/mean/max, kbps, MB per hour, seal+open µs), `loss.*` (lost, duplicates, reordered, frames delivered,
+skipped records, interrupted gaps, auth failures), `security.*` (replay/tamper/old-session/wrong-direction
+drop reasons, strict replay rejection) and `jitter.*` (concealed ratio, concealed pulls, underruns, mean
+buffered ms, recovery ms, arrival summary). The tests assert the bounds (nothing unauthenticated accepted,
+no frame out of order, concealed ratio < 0.25, bounded backlog, recovery after the gap and after a
+reconnect); the values themselves are in that artifact and are not copied into this document.
+
 
 ## 7. Open items
 

@@ -224,7 +224,29 @@ PASS / FAIL / BLOCKED matrix for this cycle:
 | 9 | Deliverables: updated/created reports with exact commits, CI job ids, artifacts, commands, real evidence | **PASS** | `BUILD_REPORT.md` (this section), `PRODUCTION_READINESS_REPORT.md`, `REAL_DEVICE_VALIDATION_REPORT.md`, `STAGING_DEPLOYMENT_GUIDE.md`, updated `docs/remote-*.md`, `docs/device-matrix.md`, `docs/remote-release.md`, `docs/production-readiness.md` |
 | 10 | Git policy: work on `feature/android-remote-client` (or child), backup before risky changes, commit and push, keep `main` unchanged, no merge, no deploy | **PASS** | Commits `9bd933d`, `132ace0`, `8c206b1`, `9c7e3d4`, `bda5005` pushed to `origin` and `ci`; backup branch at `084b99b`; `main` untouched; no PR/merge/deploy |
 
-FINAL_VALIDATION_CI_TABLE
+Final CI run on commit `e09c52c4b0bef9abe69911dbb2d7d9a56f0b2d73` (public mirror `ci`):
+
+- `Remote bridge` run https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50795555192
+- `Remote release candidate` run https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50795555585
+
+| Job | Result | Job id | Artifacts / notes |
+| --- | --- | --- | --- |
+| Signaling server (Go): `go vet`, `go test -race ./...` (incl. `metrics_test.go`: logs/metrics leak, counters, room isolation, TURN expiry/bounds) | **PASS** (49s) | 156756623325 | |
+| Kotlin remote library (JVM), `:core:test` | **PASS** (57s) | 156756643830 | |
+| Swift remote library (Linux), `swift test --filter RemoteTests` | **PASS** (1m 53s) | 156756623466 | |
+| Coturn startup and STUN reply | **PASS** (19s) | 156756623672 | |
+| Signaling image builds and boots (`/healthz`) | **PASS** (26s) | 156756623378 | |
+| Android app remote tests: `:remote:testDebugUnitTest`, app remote gateway/settings/TURN/RTC/pairing tests, client `RemoteClientTest` (5), `TransportSwitchIntegrationTest` (5), `RemoteAudioTransportTest` (3), `ClientLinkTest` (3) | **PASS** (3m 31s) | 156756623668 | artifact `remote-audio-metrics` id 17434793881, 584 B, digest `sha256:fb11af1971635d8ca2d40e03f2e9dce5f261fbbfcb08ea83205ef11a84486628` |
+| Staging stack and real WebRTC end-to-end (`tools/remote-e2e/e2e.py`, 33 PASS lines, HTTPS/WSS/TURN/WebRTC/relay + TURN UDP/TCP allocations + logs/metrics hygiene) | **PASS** (1m 05s) | 156756623355 | artifact `staging-e2e-evidence` id 17434713002, 1,339 B, digest `sha256:e28a15fcfa6116f7d09cd77be12131975c681ee2f20d733c5606d84511b714ee` (48-line signaling log + Caddy CA) |
+| Android debug APKs (phone + client, debug-signed, SHA-256) | **PASS** (2m 12s) | 156756619294 | artifact `android-debug-e09c52c…` id 17435282403, 58,503,249 B, digest `sha256:31c9c116feb2ae7d4ee636439de1e618218e2f544f62bd635f93b5fbef7dcc3a` |
+| Android release APK: full `:core`, `:remote`, `:client`, `:app` tests + `:app:assembleRelease`, `:client:assembleRelease` (debug-signed in RC) | **PASS** (5m 51s) | 156756618735 | artifact `android-release-e09c52c…` id 17436130748, 56,707,376 B, digest `sha256:0408890bffb317bebc303e6d97290bd8e9771ad6d75c53ae673cabc39917734f` |
+| Apple app build and remote pairing tests: Swift SDK tests on macOS, XcodeGen, Debug simulator build, `TetherTests/RemotePairingModelTests` on the simulator | **PASS** (11m 29s) | 156756623065 | |
+| Apple unsigned IPA (sideload): Release device build, packaging with `WebRTC.framework` inside, SHA-256 | **PASS** (11m 36s) | 156756619113 | artifact `apple-release-e09c52c…` id 17436371364, 8,371,824 B, digest `sha256:cd9dbc59795b1b5ee502553179acff7d37150985d4e7e779e1a21a9a8e704c2e` |
+
+All 11 jobs passed on `e09c52c`. The manual signed workflows (`release-signed.yml`, `ios-signed.yml`) were not
+run (needs the owner's keystore / Apple secrets); the release APKs above are debug-signed and the IPA is
+unsigned, as their files say. The then-current branch head with the reports committed changes documentation
+only; the code is identical to `e09c52c`.
 
 ## 4. Real test coverage by category
 

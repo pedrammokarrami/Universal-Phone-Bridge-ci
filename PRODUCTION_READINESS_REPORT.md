@@ -70,7 +70,34 @@ production credential was modified. Backup branch: `backup/pre-production-valida
 
 ## CI on the final commit
 
-FINAL_CI_TABLE
+Run on commit `e09c52c4b0bef9abe69911dbb2d7d9a56f0b2d73` (public mirror
+`pedrammokarrami/Universal-Phone-Bridge-ci`):
+
+- `Remote bridge` run https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50795555192
+- `Remote release candidate` run https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50795555585
+
+| Job | Result | Job id | Artifacts / notes |
+| --- | --- | --- | --- |
+| Signaling server (Go): vet + tests with race detector | **PASS** (49s) | 156756623325 | includes `metrics_test.go` (logs/metrics hygiene, counters, room isolation, TURN expiry/scoping/bounds) |
+| Kotlin remote library (JVM) | **PASS** (57s) | 156756643830 | |
+| Swift remote library (Linux) | **PASS** (1m 53s) | 156756623466 | |
+| Coturn startup and STUN reply | **PASS** (19s) | 156756623672 | |
+| Signaling image builds and boots | **PASS** (26s) | 156756623378 | |
+| Android app remote tests (`:remote`, app remote tests, client `RemoteClientTest`, `TransportSwitchIntegrationTest`, `RemoteAudioTransportTest`, `ClientLinkTest`) | **PASS** (3m 31s) | 156756623668 | `remote-audio-metrics` artifact 17434793881 (584 B), digest `sha256:fb11af1971635d8ca2d40e03f2e9dce5f261fbbfcb08ea83205ef11a84486628` |
+| Staging stack and real WebRTC end-to-end (33 PASS lines) | **PASS** (1m 05s) | 156756623355 | `staging-e2e-evidence` artifact 17434713002 (1,339 B), digest `sha256:e28a15fcfa6116f7d09cd77be12131975c681ee2f20d733c5606d84511b714ee` |
+| Android debug APKs (phone + client) | **PASS** (2m 12s) | 156756619294 | `android-debug-e09c52c…` artifact 17435282403 (58,503,249 B), digest `sha256:31c9c116feb2ae7d4ee636439de1e618218e2f544f62bd635f93b5fbef7dcc3a` |
+| Android release APK (full tests, release builds; debug-signed in RC, signed workflow not run) | **PASS** (5m 51s) | 156756618735 | `android-release-e09c52c…` artifact 17436130748 (56,707,376 B), digest `sha256:0408890bffb317bebc303e6d97290bd8e9771ad6d75c53ae673cabc39917734f` |
+| Apple app build and remote pairing tests (Swift SDK tests on macOS, Debug simulator build, `RemotePairingModelTests` on the simulator) | **PASS** (11m 29s) | 156756623065 | |
+| Apple unsigned IPA (sideload) (Release device build, `WebRTC.framework` inside, SHA-256) | **PASS** (11m 36s) | 156756619113 | `apple-release-e09c52c…` artifact 17436371364 (8,371,824 B), digest `sha256:cd9dbc59795b1b5ee502553179acff7d37150985d4e7e779e1a21a9a8e704c2e` |
+
+**All 11 jobs passed on `e09c52c`.** The manual signed workflows (`release-signed.yml`, `ios-signed.yml`) were
+not run (they need the owner's secrets and are listed as BLOCKED above).
+
+Note on one intermittent existing test: `RemoteClientTest.aDataChannelLostMidSessionContinuesOnTheRelay` (an
+assertion on the exact sequence of session-up events) failed once on commit `8c206b1` in the filtered client
+job, while the full release-APK job of the same commit passed; it passed again in the final run (job
+156756623668) and in the full release-APK test run (job 156756618735). Treat a single failure there as a
+timing-sensitive test result to investigate, not a product regression, until it is made deterministic.
 
 ## Reproducing locally
 

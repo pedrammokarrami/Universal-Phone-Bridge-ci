@@ -80,6 +80,18 @@ The end-to-end (`tools/remote-e2e/e2e.py`) proves on every CI push:
 CI keeps as artifacts: `staging-e2e-evidence` (the signaling logs and the CA root) and
 `remote-audio-metrics` (the JVM audio measurements from `RemoteAudioTransportTest`).
 
+### CI evidence (final run, commit `e09c52c`)
+
+- Job `Staging stack and real WebRTC end-to-end`, job id **156756623355** (PASS, 1m 05s), in
+  `Remote bridge` run https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50795555192.
+- The job ran 33 PASS lines, ending with `TURN allocation and relayed echo over UDP with TURN REST
+  credentials`, `TURN allocation and relayed echo over TCP with TURN REST credentials`,
+  `signaling logs: structured lines by route/status/role, no secret, ticket, SDP or content` and
+  `remote carrier validated against the real staging stack (HTTPS, WSS, TURN, WebRTC, relay)`.
+- Evidence artifact `staging-e2e-evidence`, artifact id **17434713002**, archive digest
+  `sha256:e28a15fcfa6116f7d09cd77be12131975c681ee2f20d733c5606d84511b714ee`
+  (the 48-line signaling log and Caddy's root CA; the stack log is added on failures).
+
 ### Security properties of the staging stack
 
 - The TURN secret exists only in `deploy/staging/.env` (0600, git-ignored) and in memory of the running

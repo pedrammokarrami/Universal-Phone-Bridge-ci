@@ -27,6 +27,25 @@ The signed workflows are manual (`Actions › Run workflow`): they never run on 
 debug key or a self-signed certificate, and never deploy anything. APNs setup for PushKit is in
 [APNS_SETUP.md](APNS_SETUP.md).
 
+### Artifacts from the final CI run (commit `e09c52c`)
+
+`Remote bridge` run https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50795555192 and
+`Remote release candidate` run https://github.com/pedrammokarrami/Universal-Phone-Bridge-ci/actions/runs/50795555585:
+
+| Artifact | Id | Size | Archive digest (sha256) |
+| --- | --- | --- | --- |
+| `android-debug-e09c52c…` (phone + client debug APKs, `DEBUG-<sha>.txt`, `sha256-debug-<sha>.txt`) | 17435282403 | 58,503,249 B | `31c9c116feb2ae7d4ee636439de1e618218e2f544f62bd635f93b5fbef7dcc3a` |
+| `android-release-e09c52c…` (phone + client release APKs debug-signed, certificates, `SIGNING-<sha>.txt`, `sha256-<sha>.txt`) | 17436130748 | 56,707,376 B | `0408890bffb317bebc303e6d97290bd8e9771ad6d75c53ae673cabc39917734f` |
+| `remote-audio-metrics` (JVM measurements from `RemoteAudioTransportTest`) | 17434793881 | 584 B | `fb11af1971635d8ca2d40e03f2e9dce5f261fbbfcb08ea83205ef11a84486628` |
+| `remote-audio-metrics-e09c52c…` (same measurements from the RC run) | 17434259424 | 584 B | `8e43e3bb709a5dae03da9a42e0f582dc81bbf1e352ea2573f4bcf2b3e04bd24e` |
+| `staging-e2e-evidence` (48-line signaling log + Caddy internal CA root) | 17434713002 | 1,339 B | `e28a15fcfa6116f7d09cd77be12131975c681ee2f20d733c5606d84511b714ee` |
+| `apple-release-e09c52c…` (unsigned IPA + `IPA-<sha>.txt` + `sha256-<sha>.txt`) | 17436371364 | 8,371,824 B | `cd9dbc59795b1b5ee502553179acff7d37150985d4e7e779e1a21a9a8e704c2e` |
+
+The SHA-256 of each individual APK is inside the artifact (`sha256-<sha>.txt` / `sha256-debug-<sha>.txt`); the
+archive digests above are of the uploaded artifact zips. The APK certificates are in
+`certificate-<sha>.txt` / `client-certificate-<sha>.txt` (debug key for the RC artifacts; the signed workflow
+compares the certificate against the owner's keystore).
+
 ## Full CI on this branch
 
 Tether's `ci.yml` runs only on `main` pushes and pull requests, so on `feature/android-remote-client` the remote
