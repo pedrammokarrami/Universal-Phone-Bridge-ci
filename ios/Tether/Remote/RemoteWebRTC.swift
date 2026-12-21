@@ -66,7 +66,7 @@ final class RemoteWebRTC: NSObject, RemoteDataCarrier {
             config.iceTransportPolicy = .all
             config.tcpCandidatePolicy = .disabled
             config.continualGatheringPolicy = .gatherContinually
-            config.keyType = .ECDSA
+            // The stack's default certificate (ECDSA) is what Tether uses; nothing to override here.
             guard let peer = self.factory.peerConnection(with: config, constraints: self.constraints,
                                                          delegate: self) else {
                 self.fail("the WebRTC stack refused a peer connection")
