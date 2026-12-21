@@ -720,6 +720,8 @@ class RemoteClient(
         earlyWs.clear(); earlyDc.clear()
         rtcState = "idle"
         silenceSince = 0
+        // No session, no carrier: whatever the next state is (waiting, negotiating, off), it is not linked.
+        transport = "none"
         val wasUp = s?.isUp == true
         runCatching { c?.close() }
         runCatching { s?.close(reason) }

@@ -206,7 +206,7 @@ class RemoteClientTest {
             // The phone leaves: the session ends (the client is told), the WebSocket stays.
             ws.get()!!.send("{\"t\":\"peer\",\"state\":\"left\"}")
             waitFor(what = "the session to end") { ev.downs.get() == 1 && remote.phase == "waiting" && !remote.isUp }
-            assertNull(remote.transport)
+            assertEquals("none", remote.transport)
 
             // The phone comes back with a new session: resume mode, no pairing token.
             gateway.reset()
