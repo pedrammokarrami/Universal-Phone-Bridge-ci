@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -157,7 +158,12 @@ func (a *APNS) Push(ctx context.Context, token, room string) error {
 	req.Header.Set("content-type", "application/json")
 	response, err := a.client.Do(req)
 	if err != nil {
-		return err
+		// net/http wraps the request URL in its error and the URL holds the device token: keep only the cause.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) && urlErr.Err != nil {
+			return fmt.Errorf("APNs request failed: %w", urlErr.Err)
+		}
+		return errors.New("APNs request failed")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {

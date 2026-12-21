@@ -1,0 +1,5 @@
+# Real WebRTC peer + WebSocket/HTTPS client for tools/remote-e2e/e2e.py.
+# websockets 12 keeps the extra_headers / InvalidStatusCode API the script uses; aiortc 1.x supports TURN/STUN.
+aiortc>=1.9,<2
+websockets>=12,<13
+requests>=2.31,<3

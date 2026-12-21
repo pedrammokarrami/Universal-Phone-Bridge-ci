@@ -135,6 +135,45 @@ jobs:
           fi
           echo "coturn started and answered STUN"
 
+  staging-e2e:
+    name: Staging stack and real WebRTC end-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install coturn tools (turnutils_uclient and turnutils_peer)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends coturn
+      - name: Start the loopback staging stack (Caddy internal CA, signaling, coturn)
+        run: sudo sh tools/staging-up.sh
+      - name: Python WebRTC dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r tools/remote-e2e/requirements.txt
+      - name: End-to-end over HTTPS, WSS, TURN, WebRTC and the relay
+        run: .venv/bin/python tools/remote-e2e/e2e.py
+      - name: Signaling logs (kept as evidence)
+        if: always()
+        run: |
+          docker compose -f deploy/staging/docker-compose.yml --env-file deploy/staging/.env logs --no-color signaling > staging-signaling.log 2>&1 || true
+          if [ -f staging-signaling.log ]; then wc -l staging-signaling.log; fi
+      - name: Upload staging evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-e2e-evidence
+          path: |
+            staging-signaling.log
+            deploy/staging/ca/root.crt
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Stop the staging stack
+        if: always()
+        run: sudo sh tools/staging-down.sh
+
   android-app:
     name: Android app remote tests
     runs-on: ubuntu-latest
@@ -165,7 +204,17 @@ jobs:
           ./gradlew --console=plain
           :client:testDebugUnitTest
           --tests app.tether.client.RemoteClientTest
+          --tests app.tether.client.TransportSwitchIntegrationTest
+          --tests app.tether.client.RemoteAudioTransportTest
           --tests app.tether.client.screens.ClientLinkTest
+      - name: Remote audio transport measurements
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: remote-audio-metrics
+          path: android/client/build/audio-metrics/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Reports on failure
         if: failure()
         uses: actions/upload-artifact@v7

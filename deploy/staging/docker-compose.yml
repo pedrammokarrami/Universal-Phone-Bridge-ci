@@ -1,0 +1,87 @@
+# Staging stack for real-world validation of the remote carrier (protocol/REMOTE.md).
+# Everything runs on this one host and talks only over 127.0.0.1:
+#   - signaling on 127.0.0.1:8080 (reached through Caddy),
+#   - Caddy with its own internal CA on https://staging.tether.test:8443,
+#   - coturn on 127.0.0.1:3478 (UDP and TCP) and relay ports 49160-49200/udp.
+# Host networking makes the loopback TURN relay allocations reachable from the test process on the same host.
+# This is NOT the production deployment (deploy/docker-compose.yml): no domain, DNS, ACME or hosting needed.
+services:
+  signaling:
+    build:
+      context: ../../server/signaling
+      dockerfile: ../../deploy/signaling.Dockerfile
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      SIGNALING_ADDR: "127.0.0.1:8080"
+      DATA_FILE: /data/signaling.json
+      TRUST_PROXY: "1"
+      ALLOW_INSECURE: "0"
+      ROOM_TTL_HOURS: ${ROOM_TTL_HOURS:-1}
+      MAX_ROOMS: ${MAX_ROOMS:-1000}
+      RATE_PER_MINUTE: ${RATE_PER_MINUTE:-600}
+      TURN_SECRET: ${TURN_SECRET:?TURN_SECRET is required}
+      TURN_URLS: ${TURN_URLS:-turn:staging.tether.test:3478?transport=udp,turn:staging.tether.test:3478?transport=tcp}
+      STUN_URLS: ${STUN_URLS:-stun:staging.tether.test:3478}
+      TURN_TTL_SECONDS: ${TURN_TTL_SECONDS:-600}
+    volumes:
+      - staging_signaling_data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  coturn:
+    image: coturn/coturn:4.19.2-r0
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      signaling:
+        condition: service_healthy
+    environment:
+      TURN_SECRET: ${TURN_SECRET:?TURN_SECRET is required}
+      TURN_REALM: ${TURN_REALM:-tether-staging}
+      # One host, loopback only: the relayed address coturn hands out is 127.0.0.1 too.
+      TURN_LISTENING_IP: 127.0.0.1
+      TURN_EXTERNAL_IP: 127.0.0.1
+      TURN_TLS_CERT: ${TURN_TLS_CERT:-}
+      TURN_TLS_KEY: ${TURN_TLS_KEY:-}
+    entrypoint: ["/bin/sh", "/etc/coturn/entrypoint.sh"]
+    volumes:
+      - ../../server/relay/turnserver.conf.template.staging:/etc/coturn/turnserver.conf.template:ro
+      - ../../server/relay/entrypoint.sh:/etc/coturn/entrypoint.sh:ro
+      - ./certs:/etc/coturn/certs:ro
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "sh", "-c", "tr '\\0' ' ' < /proc/1/cmdline | grep -q turnserver"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      signaling:
+        condition: service_healthy
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - staging_caddy_data:/data
+      - staging_caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  staging_signaling_data: {}
+  staging_caddy_data: {}
+  staging_caddy_config: {}

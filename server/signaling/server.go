@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ type Server struct {
 	tickets  *ticketStore
 	apns     *APNS
 	log      *slog.Logger
+	metrics  *Metrics
 	upgrader websocket.Upgrader
 	limiter  *rateLimiter
 	hubs     *hubRegistry
@@ -37,7 +39,7 @@ func newServer(cfg Config, store *Store, apns *APNS, logger *slog.Logger, now fu
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	s := &Server{
-		cfg: cfg, store: store, apns: apns, log: logger,
+		cfg: cfg, store: store, apns: apns, log: logger, metrics: newMetrics(),
 		tickets: newTicketStore(now), limiter: newRateLimiter(cfg.RatePerMinute, now),
 		hubs: newHubRegistry(), now: now,
 	}
@@ -72,15 +74,76 @@ func (s *Server) pruneRooms() {
 
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.HandleFunc("POST /v1/rooms", s.secure(s.limit(s.handleRegister)))
-	mux.HandleFunc("POST /v1/rooms/join", s.secure(s.limit(s.handleJoin)))
-	mux.HandleFunc("POST /v1/rooms/renew", s.secure(s.limit(s.handleRenew)))
-	mux.HandleFunc("POST /v1/rooms/rotate", s.secure(s.limit(s.handleRotate)))
-	mux.HandleFunc("POST /v1/rooms/push", s.secure(s.limit(s.handlePush)))
-	mux.HandleFunc("POST /v1/turn", s.secure(s.limit(s.handleTurn)))
-	mux.HandleFunc("GET /v1/ws", s.secure(s.handleWS))
+	mux.HandleFunc("GET /healthz", s.route("GET", "/healthz", s.handleHealth))
+	mux.HandleFunc("GET /metrics", s.route("GET", "/metrics", s.handleMetrics))
+	mux.HandleFunc("POST /v1/rooms", s.route("POST", "/v1/rooms", s.secure(s.limit(s.handleRegister))))
+	mux.HandleFunc("POST /v1/rooms/join", s.route("POST", "/v1/rooms/join", s.secure(s.limit(s.handleJoin))))
+	mux.HandleFunc("POST /v1/rooms/renew", s.route("POST", "/v1/rooms/renew", s.secure(s.limit(s.handleRenew))))
+	mux.HandleFunc("POST /v1/rooms/rotate", s.route("POST", "/v1/rooms/rotate", s.secure(s.limit(s.handleRotate))))
+	mux.HandleFunc("POST /v1/rooms/push", s.route("POST", "/v1/rooms/push", s.secure(s.limit(s.handlePush))))
+	mux.HandleFunc("POST /v1/turn", s.route("POST", "/v1/turn", s.secure(s.limit(s.handleTurn))))
+	mux.HandleFunc("GET /v1/ws", s.route("GET", "/v1/ws", s.secure(s.handleWS)))
 	return mux
+}
+
+// statusRecorder keeps the status a handler answered with (the WebSocket upgrade answers 101 through the
+// hijacked connection, so its own WriteHeader is never called).
+type statusRecorder struct {
+	http.ResponseWriter
+	status   int
+	wrote    bool
+	hijacked bool
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	if !r.wrote {
+		r.status = status
+		r.wrote = true
+	}
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	if !r.wrote {
+		r.status = http.StatusOK
+		r.wrote = true
+	}
+	return r.ResponseWriter.Write(b)
+}
+
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := r.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("hijack is not supported")
+	}
+	r.hijacked = true
+	return h.Hijack()
+}
+
+// route counts every answer and logs one structured line with fixed fields only: the method, the route pattern,
+// the status and how long it took. No path, query, header, ticket or body is ever logged.
+func (s *Server) route(method, route string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		start := s.now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next(rec, r)
+		status := rec.status
+		if rec.hijacked {
+			status = http.StatusSwitchingProtocols
+		}
+		elapsed := s.now().Sub(start)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		s.metrics.request(method, route, status)
+		switch status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			s.metrics.authFailures.Add(1)
+		case http.StatusTooManyRequests:
+			s.metrics.rateLimited.Add(1)
+		}
+		s.log.Info("http", "method", method, "route", route, "status", status, "ms", elapsed.Milliseconds())
+	}
 }
 
 func (s *Server) secure(next http.HandlerFunc) http.HandlerFunc {
@@ -167,6 +230,20 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "service": "tether-signaling", "version": serviceVersion, "rooms": s.store.Count(),
 	})
+}
+
+// handleMetrics answers the Prometheus text exposition: process-wide counters only, no room, secret or ticket.
+func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	var b strings.Builder
+	err := s.metrics.WriteTo(&b, s.store.Count())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, b.String())
 }
 
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -297,6 +374,7 @@ func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	username, password := turnCredentials(s.cfg.TurnSecret, body.Room, s.now(), s.cfg.TurnTTL)
 	urls := append(append([]string{}, s.cfg.TurnURLs...), s.cfg.StunURLs...)
+	s.metrics.turnsIssued.Add(1)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"urls": urls, "username": username, "password": password, "ttlSeconds": int(s.cfg.TurnTTL.Seconds()),
 	})
@@ -340,10 +418,16 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(maxBinaryBytes)
 	p := newPeer(s, ws, issued.room, issued.role)
 	h := s.hubs.attach(p)
+	s.metrics.wsOpen.Add(1)
+	s.metrics.wsOpened.Add(1)
+	// Safe fields only: the room id, the role and the close code/reason. Never a frame, a ticket or a header.
+	s.log.Info("ws open", "room", issued.room, "role", issued.role)
 	go p.writePump()
 	p.readLoop(h)
 	h.detach(p)
 	p.closeWith(1000, "bye")
+	s.metrics.wsOpen.Add(-1)
+	s.metrics.wsClosed.Add(1)
 }
 
 // control handles the few text messages the server itself owns. It returns true
@@ -381,24 +465,36 @@ func wakeAnswer(pushed bool, reason string) []byte {
 // wake sends a PushKit wake to an offline iOS client. The push carries only the
 // room id and is never a call or an SMS by itself.
 func (s *Server) wake(p *peer, h *hub) {
+	answer := func(pushed bool, reason string) {
+		switch {
+		case pushed:
+			s.metrics.wakesPushed.Add(1)
+		case reason == "push failed":
+			s.metrics.wakesFailed.Add(1)
+		default:
+			s.metrics.wakesSkipped.Add(1)
+		}
+		s.log.Info("wake", "room", h.room, "pushed", pushed, "reason", reason)
+		p.send(websocket.TextMessage, wakeAnswer(pushed, reason))
+	}
 	if h.peer("client") != nil {
-		p.send(websocket.TextMessage, wakeAnswer(false, "client online"))
+		answer(false, "client online")
 		return
 	}
 	if s.apns == nil {
-		p.send(websocket.TextMessage, wakeAnswer(false, "apns not configured"))
+		answer(false, "apns not configured")
 		return
 	}
 	room, ok := s.store.Get(h.room)
 	if !ok || room.ClientPush == "" {
-		p.send(websocket.TextMessage, wakeAnswer(false, "no client push token"))
+		answer(false, "no client push token")
 		return
 	}
 	h.mu.Lock()
 	now := s.now()
 	if !h.wakeLast.IsZero() && now.Sub(h.wakeLast) < wakeEvery {
 		h.mu.Unlock()
-		p.send(websocket.TextMessage, wakeAnswer(false, "rate limited"))
+		answer(false, "rate limited")
 		return
 	}
 	h.wakeLast = now
@@ -407,11 +503,10 @@ func (s *Server) wake(p *peer, h *hub) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	if err := s.apns.Push(ctx, room.ClientPush, h.room); err != nil {
-		if s.log != nil {
-			s.log.Warn("apns push", "room", h.room, "err", err)
-		}
-		p.send(websocket.TextMessage, wakeAnswer(false, "push failed"))
+		// The error is sanitized by APNS.Push: it never carries the push token or the URL.
+		s.log.Warn("apns push", "room", h.room, "err", err)
+		answer(false, "push failed")
 		return
 	}
-	p.send(websocket.TextMessage, wakeAnswer(true, ""))
+	answer(true, "")
 }

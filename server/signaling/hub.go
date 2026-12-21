@@ -49,10 +49,14 @@ func (p *peer) send(typ int, data []byte) bool {
 	defer timer.Stop()
 	select {
 	case p.out <- outgoing{typ: typ, data: data}:
+		p.svc.metrics.framesOut.Add(1)
+		p.svc.metrics.bytesOut.Add(int64(len(data)))
 		return true
 	case <-p.done:
+		p.svc.metrics.sendFailed.Add(1)
 		return false
 	case <-timer.C:
+		p.svc.metrics.sendFailed.Add(1)
 		p.closeWith(4008, "write stalled")
 		return false
 	}
@@ -63,6 +67,8 @@ func (p *peer) closeWith(code int, reason string) {
 		close(p.done)
 		_ = p.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(2*time.Second))
 		_ = p.ws.Close()
+		// Safe fields only: the room id, the role, the close code and the fixed reason (never a frame).
+		p.svc.log.Info("ws closed", "room", p.room, "role", p.role, "code", code, "reason", reason)
 	})
 }
 
@@ -99,19 +105,27 @@ func (p *peer) readLoop(h *hub) {
 		if err != nil {
 			return
 		}
+		if typ != websocket.BinaryMessage && typ != websocket.TextMessage {
+			continue
+		}
+		p.svc.metrics.framesIn.Add(1)
+		p.svc.metrics.bytesIn.Add(int64(len(data)))
 		if !p.limiter.allow(len(data)) {
+			p.svc.metrics.droppedRateLimited.Add(1)
 			p.closeWith(1008, "rate limited")
 			return
 		}
 		switch typ {
 		case websocket.BinaryMessage:
 			if len(data) > maxBinaryBytes {
+				p.svc.metrics.droppedTooLarge.Add(1)
 				p.closeWith(1009, "message too large")
 				return
 			}
 			h.relay(p, typ, data)
 		case websocket.TextMessage:
 			if len(data) > maxTextBytes {
+				p.svc.metrics.droppedTooLarge.Add(1)
 				p.closeWith(1009, "message too large")
 				return
 			}
@@ -187,6 +201,7 @@ func (h *hub) relay(p *peer, typ int, data []byte) {
 	other := h.peers[otherRole(p.role)]
 	h.mu.Unlock()
 	if other == nil || other == p {
+		h.svc.metrics.droppedNoPeer.Add(1)
 		return
 	}
 	copied := append([]byte(nil), data...)

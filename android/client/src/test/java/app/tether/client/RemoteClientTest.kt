@@ -400,7 +400,7 @@ class RemoteClientTest {
             assertEquals("webrtc", ev.ups.poll(5, TimeUnit.SECONDS))
             assertEquals("webrtc", remote.transport)
             assertEquals("linked", remote.phase)
-            remote.send(T.SMS_SEND, JSONObject().put("to", "+10000000001").put("body", "over the channel"))
+            remote.send(T.SMS_SEND, JSONObject().put("to", "+10000000001").put("body", "over the channel"), expectReply = false)
             waitFor(what = "the message on the channel") { gateway.got.any { it.t == T.SMS_SEND } }
             assertEquals("over the channel", gateway.got.last { it.t == T.SMS_SEND }.b.getString("body"))
 

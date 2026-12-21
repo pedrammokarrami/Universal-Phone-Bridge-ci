@@ -1,0 +1,4 @@
+.env
+certs/*.pem
+ca/
+*.log

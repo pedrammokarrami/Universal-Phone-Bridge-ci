@@ -61,7 +61,7 @@ class RemoteClient(
     private val random: Random = Random(),
     private val now: () -> Long = { SystemClock.elapsedRealtime() },
     private val policy: ClientLinkPolicy = ClientLinkPolicy(),
-) {
+) : LinkCarrier {
     /** What the remote link reports to the client's single link ([ClientLink]). Called on the link thread. */
     interface RemoteEvents {
         fun onState(state: BleCentral.State)
@@ -78,16 +78,16 @@ class RemoteClient(
     /** What the remote link is doing: off, connecting, waiting, negotiating, linked, reconnecting. */
     @Volatile var phase: String = "off"; private set
     /** The carrier of this session's records: `webrtc`, `ws`, or `none` between sessions. */
-    @Volatile var transport: String = "none"; private set
+    @Volatile override var transport: String = "none"; private set
     /** The WebRTC stack's own state, for the Link screen and the link log. */
     @Volatile var rtcState: String = "idle"; private set
     @Volatile var lastError: String? = null; private set
-    @Volatile var isRunning: Boolean = false; private set
+    @Volatile override var isRunning: Boolean = false; private set
     /** The state the client's UI shows for the remote link (mapped to the same states as Bluetooth). */
-    @Volatile var state: BleCentral.State = BleCentral.State.UNPAIRED; private set
+    @Volatile override var state: BleCentral.State = BleCentral.State.UNPAIRED; private set
     /** Round trip of the last keep-alive ping, in ms (null until one came back). */
-    val roundTripMs: Int? get() = session?.roundTripMs
-    val isUp: Boolean get() = session?.isUp == true
+    override val roundTripMs: Int? get() = session?.roundTripMs
+    override val isUp: Boolean get() = session?.isUp == true
 
     private val lock = Any()
     @Volatile private var running = false
@@ -115,16 +115,16 @@ class RemoteClient(
     // ------------------------------------------------------------------ public API (any thread)
 
     /** Starts the remote link when a room is configured and this phone is paired; does nothing when already running. */
-    fun start() = scheduler.execute { if (!running) startLocked() }
+    override fun start() = scheduler.execute { if (!running) startLocked() }
 
     /** Restarts with the settings as they are now (a new pairing, a new room). */
-    fun restart() = scheduler.execute { stopLocked(); startLocked() }
+    override fun restart() = scheduler.execute { stopLocked(); startLocked() }
 
     /** Stops the remote link: closes the session, the carrier and the WebSocket. Idempotent. */
-    fun stop() = scheduler.execute { stopLocked() }
+    override fun stop() = scheduler.execute { stopLocked() }
 
     /** The app came to the front: a link waiting on a retry comes back at once instead of after its back-off. */
-    fun appActive() = scheduler.execute {
+    override fun appActive() = scheduler.execute {
         if (!running) return@execute
         if (socket == null && !connecting) {
             reconnect?.cancel(false); reconnect = null
@@ -134,7 +134,7 @@ class RemoteClient(
     }
 
     /** The network came or went (or changed): a waiting link reconnects at once, a live relay socket is replaced. */
-    fun networkChanged(available: Boolean) = scheduler.execute {
+    override fun networkChanged(available: Boolean) = scheduler.execute {
         networkUp = available
         if (!available) { lastError = "No network"; return@execute }
         if (!running) return@execute
@@ -152,26 +152,28 @@ class RemoteClient(
     }
 
     /** Sends a control message; returns the request id when [expectReply] (0 when not sent). */
-    fun send(t: String, b: JSONObject = JSONObject(), expectReply: Boolean = false): Int {
+    override fun send(t: String, b: JSONObject, expectReply: Boolean): Int {
         val s = session ?: return 0
         if (!s.isUp) return 0
         return s.send(t, b, expectReply)
     }
 
-    fun sendAudio(f: AudioFrame): Boolean {
+    override fun sendAudio(f: AudioFrame): Boolean {
         val s = session ?: return false
         if (!s.isUp) return false
         return s.sendAudio(f)
     }
 
     /** A control message with its own `id` / `re` (extensions). */
-    fun sendMessage(m: Message): Boolean {
+    override fun sendMessage(m: Message): Boolean {
         val s = session ?: return false
         if (!s.isUp) return false
         return s.sendMessage(m)
     }
 
-    fun ping() = session?.takeIf { it.isUp }?.ping()
+    override fun ping() {
+        session?.takeIf { it.isUp }?.ping()
+    }
 
     // ------------------------------------------------------------------ connecting
 

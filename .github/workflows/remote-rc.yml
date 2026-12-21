@@ -92,6 +92,14 @@ jobs:
           fi
           sha256sum "dist/$name" "dist/$cname" | tee "dist/sha256-${{ github.sha }}.txt"
           rm -f "$RUNNER_TEMP/release.jks"
+      - name: Remote audio transport measurements
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: remote-audio-metrics-${{ github.sha }}
+          path: android/client/build/audio-metrics/
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
           name: android-release-${{ github.sha }}

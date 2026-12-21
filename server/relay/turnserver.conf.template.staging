@@ -1,0 +1,19 @@
+# coturn for the one-host staging stack (deploy/staging/docker-compose.yml).
+# Like server/relay/turnserver.conf.template, but loopback peers are allowed so TURN relay allocations
+# can be proven on a single host (the production template refuses 127.0.0.1 as a peer).
+realm=__TURN_REALM__
+listening-port=3478
+tls-listening-port=5349
+min-port=49160
+max-port=49200
+use-auth-secret
+static-auth-secret=__TURN_SECRET__
+fingerprint
+stale-nonce=600
+no-cli
+no-multicast-peers
+no-tlsv1_2
+mobility
+max-bps=1000000
+total-quota=1200
+user-quota=12

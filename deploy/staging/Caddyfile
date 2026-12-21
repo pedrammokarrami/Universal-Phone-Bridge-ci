@@ -1,0 +1,28 @@
+# Staging only: a private site on the loopback host with Caddy's own CA (no domain, DNS or ACME).
+{
+	admin off
+}
+
+https://staging.tether.test:8443 {
+	tls internal
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	# No access_log here: URLs never carry the ticket, and paths are not kept by the proxy either.
+	handle /healthz {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle /metrics {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle /v1/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle {
+		respond "Tether staging signaling (tether-relay/1)" 200
+	}
+}
