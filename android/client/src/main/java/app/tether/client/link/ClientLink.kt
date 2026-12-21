@@ -56,31 +56,35 @@ class ClientLink(
     private var stopped = false
 
     /** Runs the local link; the remote link is told to reconnect to the room when it is the one in use. */
-    private val localEvents = object : LinkEvents {
-        override fun onState(s: BleCentral.State) = synchronized(lock) { publish() }
+    private val localEvents: LinkEvents = object : LinkEvents {
+        override fun onState(s: BleCentral.State) { synchronized(lock) { publish() } }
 
-        override fun onUp(transport: String) = synchronized(lock) {
-            localUp = true
-            localTransport = transport
-            if (identity.pendingToken != null) identity.pendingToken = null
-            noteTrafficLocked()
-            if (active == Side.NONE) {
-                switchTo(Side.LOCAL)
-            } else if (active == Side.REMOTE) {
-                // Local is preferred: it replaces the remote session at once, unless a call is on the remote link.
-                if (!callsActive()) {
+        override fun onUp(transport: String) {
+            synchronized(lock) {
+                localUp = true
+                localTransport = transport
+                if (identity.pendingToken != null) identity.pendingToken = null
+                noteTrafficLocked()
+                if (active == Side.NONE) {
                     switchTo(Side.LOCAL)
-                    remote.stop()
+                } else if (active == Side.REMOTE) {
+                    // Local is preferred: it replaces the remote session at once, unless a call is on the remote link.
+                    if (!callsActive()) {
+                        switchTo(Side.LOCAL)
+                        remote.stop()
+                    }
                 }
+                publish()
             }
-            publish()
         }
 
-        override fun onDown() = synchronized(lock) {
-            localUp = false
-            localTransport = "none"
-            if (active == Side.LOCAL) switchTo(Side.NONE)
-            publish()
+        override fun onDown() {
+            synchronized(lock) {
+                localUp = false
+                localTransport = "none"
+                if (active == Side.LOCAL) switchTo(Side.NONE)
+                publish()
+            }
         }
 
         override fun onMessage(m: Message) {
@@ -91,35 +95,39 @@ class ClientLink(
             if (active == Side.LOCAL) events.onAudio(f)
         }
 
-        override fun onProblem(kind: String) = synchronized(lock) { problem(kind) }
+        override fun onProblem(kind: String) { synchronized(lock) { problem(kind) } }
 
-        override fun log(line: String) = events.log(line)
+        override fun log(line: String) { events.log(line) }
     }
 
-    private val remoteEvents = object : RemoteClient.RemoteEvents {
-        override fun onState(state: BleCentral.State) = synchronized(lock) { publish() }
+    private val remoteEvents: RemoteClient.RemoteEvents = object : RemoteClient.RemoteEvents {
+        override fun onState(state: BleCentral.State) { synchronized(lock) { publish() } }
 
-        override fun onUp(transport: String) = synchronized(lock) {
-            remoteUp = true
-            remoteTransport = transport
-            if (identity.pendingToken != null) identity.pendingToken = null
-            noteTrafficLocked()
-            when {
-                active == Side.LOCAL -> {
-                    // Local is up and active: the remote session is not used (a call keeps the local link).
-                    remote.stop()
+        override fun onUp(transport: String) {
+            synchronized(lock) {
+                remoteUp = true
+                remoteTransport = transport
+                if (identity.pendingToken != null) identity.pendingToken = null
+                noteTrafficLocked()
+                when {
+                    active == Side.LOCAL -> {
+                        // Local is up and active: the remote session is not used (a call keeps the local link).
+                        remote.stop()
+                    }
+                    active == Side.NONE -> switchTo(Side.REMOTE)
+                    else -> Unit
                 }
-                active == Side.NONE -> switchTo(Side.REMOTE)
-                else -> Unit
+                publish()
             }
-            publish()
         }
 
-        override fun onDown() = synchronized(lock) {
-            remoteUp = false
-            remoteTransport = "none"
-            if (active == Side.REMOTE) switchTo(if (localUp) Side.LOCAL else Side.NONE)
-            publish()
+        override fun onDown() {
+            synchronized(lock) {
+                remoteUp = false
+                remoteTransport = "none"
+                if (active == Side.REMOTE) switchTo(if (localUp) Side.LOCAL else Side.NONE)
+                publish()
+            }
         }
 
         override fun onMessage(m: Message) {
@@ -130,14 +138,14 @@ class ClientLink(
             if (active == Side.REMOTE) events.onAudio(f)
         }
 
-        override fun onProblem(kind: String) = synchronized(lock) { problem(kind) }
+        override fun onProblem(kind: String) { synchronized(lock) { problem(kind) } }
 
-        override fun log(line: String) = events.log(line)
+        override fun log(line: String) { events.log(line) }
     }
 
-    val ble = BleCentral(ctx, identity, localEvents)
+    val ble: BleCentral = BleCentral(ctx, identity, localEvents)
 
-    val remote = RemoteClient(
+    val remote: RemoteClient = RemoteClient(
         config = { settings.load() },
         clientKey = { identity.keyPair },
         peerKey = { identity.peerKey },
@@ -147,7 +155,6 @@ class ClientLink(
         events = remoteEvents,
         api = api,
         carriers = carriers,
-        log = { events.log(it) },
     )
 
     val isConnected get() = connected
