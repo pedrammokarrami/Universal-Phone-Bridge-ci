@@ -149,6 +149,7 @@ jobs:
           --tests app.tether.link.RemoteGatewayTest
           --tests app.tether.link.RemoteSettingsTest
           --tests app.tether.link.TurnConfigTest
+          --tests app.tether.link.RtcTransportTest
           --tests app.tether.screens.RemotePairScreenTest
       - name: Reports on failure
         if: failure()

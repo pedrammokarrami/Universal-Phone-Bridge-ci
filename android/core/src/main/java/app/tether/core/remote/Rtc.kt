@@ -180,9 +180,14 @@ class RtcPathPolicy(
         if (role == Role.GATEWAY) announced = false
     }
 
-    /** The gateway's `use` announcement, applied only by the client (a gateway never obeys its peer). */
-    fun onDecision(path: RtcSignal.Path) {
+    /**
+     * The gateway's `use` announcement, applied only by the client (a gateway never obeys its peer).
+     * A decision that arrives after the deadline cannot move a session whose records already went
+     * over the relay: the two sides must never end up on different pipes.
+     */
+    fun onDecision(path: RtcSignal.Path, nowMs: Long) {
         if (role != Role.CLIENT) return
+        if (path(nowMs) != Path.PENDING) return
         decided = when (path) {
             RtcSignal.Path.DATACHANNEL -> Path.DATACHANNEL
             RtcSignal.Path.WEBSOCKET -> Path.WEBSOCKET

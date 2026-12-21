@@ -106,6 +106,8 @@ public final class TetherLink: NSObject {
     private var remotePathPolicy = RtcPathPolicy(role: .client)
     private var remotePath: RtcPathPolicy.Path = .pending
     private var remotePathDeadline: DispatchWorkItem?
+    /// Records that arrived on the data channel before the session was delivered on it.
+    private var earlyCarrier: [Data] = []
     /// The app tells the link whether any call is up (after every call change), so it never restarts the session to
     /// try L2CAP again during a call.
     public func setCallsUp(_ up: Bool) { queue.async {
@@ -1208,6 +1210,13 @@ extension TetherLink {
             carrier.onMessage = { [weak self] data in
                 guard let self else { return }
                 self.queue.async {
+                    // The gateway's HELLO can cross the channel before this side delivered the
+                    // session (the `use` decision travels on the WebSocket, a different pipe), so
+                    // the first records wait here instead of being dropped.
+                    guard self.remotePath == .dataChannel else {
+                        if self.earlyCarrier.count < 64 { self.earlyCarrier.append(data) }
+                        return
+                    }
                     self.remotePolicy.onTraffic(nowMs: self.nowMs())
                     self.received(data)
                 }
@@ -1251,7 +1260,7 @@ extension TetherLink {
     /// The gateway's `use` decision: the session's records move to that carrier (once).
     private func applyRemoteDecision(_ path: RtcSignal.Path) {
         guard remotePath == .pending else { return }
-        remotePathPolicy.onDecision(path)
+        remotePathPolicy.onDecision(path, nowMs: nowMs())
         deliverRemotePath()
     }
 
@@ -1266,6 +1275,11 @@ extension TetherLink {
         log("remote: session over \(decided == .dataChannel ? "the WebRTC data channel" : "the WebSocket relay")")
         if transport == "none", session == nil, handshake == nil {
             openTransport("remote")
+        }
+        if !earlyCarrier.isEmpty {
+            let waiting = earlyCarrier
+            earlyCarrier.removeAll()
+            for data in waiting { received(data) }
         }
         flushRemote()
     }
@@ -1294,6 +1308,7 @@ extension TetherLink {
         remotePathPolicy.reset()
         remotePath = .pending
         remotePathName = "none"
+        earlyCarrier.removeAll()
     }
 
     /// Relays one signaling frame on the WebSocket (the server forwards text byte-for-byte).

@@ -110,7 +110,7 @@ class RtcTest {
         // The channel being open is not a decision: the gateway announces which carrier is used.
         assertEquals(RtcPathPolicy.Path.PENDING, policy.path(nowMs = 900))
         assertNull(policy.announcement(nowMs = 900))                     // a client never announces
-        policy.onDecision(RtcSignal.Path.DATACHANNEL)
+        policy.onDecision(RtcSignal.Path.DATACHANNEL, nowMs = 1_000)
         assertEquals(RtcPathPolicy.Path.DATACHANNEL, policy.path(nowMs = 1_000))
     }
 
@@ -121,7 +121,7 @@ class RtcTest {
         assertEquals(RtcPathPolicy.Path.PENDING, policy.path(nowMs = 3_999))
         assertEquals(RtcPathPolicy.Path.WEBSOCKET, policy.path(nowMs = 4_000))
         // A late `use dc` cannot move a session whose sealed records already went over the WebSocket.
-        policy.onDecision(RtcSignal.Path.DATACHANNEL)
+        policy.onDecision(RtcSignal.Path.DATACHANNEL, nowMs = 4_100)
         assertEquals(RtcPathPolicy.Path.WEBSOCKET, policy.path(nowMs = 4_100))
     }
 

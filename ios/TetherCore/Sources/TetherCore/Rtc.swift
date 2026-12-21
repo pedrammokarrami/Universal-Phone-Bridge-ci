@@ -154,9 +154,11 @@ public struct RtcPathPolicy: Sendable {
         if role == .gateway { announced = false }
     }
 
-    /// The gateway's `use` announcement; a client applies it, a gateway ignores it.
-    public mutating func onDecision(_ path: RtcSignal.Path) {
+    /// The gateway's `use` announcement; a client applies it, a gateway ignores it. A decision that
+    /// arrives after the deadline cannot move a session already on the relay.
+    public mutating func onDecision(_ path: RtcSignal.Path, nowMs: Int64) {
         guard role == .client else { return }
+        guard self.path(nowMs: nowMs) == .pending else { return }
         decided = path == .dataChannel ? .dataChannel : .webSocket
     }
 

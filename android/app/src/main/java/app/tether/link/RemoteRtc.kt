@@ -317,15 +317,36 @@ class RtcTransport(
 
     @Volatile private var reader: ((ByteArray, Int) -> Unit)? = null
 
+    /**
+     * The gateway's HELLO can cross the data channel before the Tether connection has attached its
+     * reader (the `use` decision travels on the WebSocket, a different pipe). The first records are
+     * held here instead of being dropped; beyond [MAX_EARLY] the pipe is treated as broken, which is
+     * a session reset rather than a silently lost handshake.
+     */
+    private val early = java.util.ArrayDeque<ByteArray>()
+
     override fun start(onBytes: (ByteArray, Int) -> Unit, onClosed: () -> Unit) {
-        reader = onBytes
         this.onClosed = onClosed
+        synchronized(early) {
+            reader = onBytes
+            while (early.isNotEmpty()) {
+                val bytes = early.poll() ?: break
+                onBytes(bytes, bytes.size)
+            }
+        }
     }
 
     /** A message from the data channel: dropped once closed, as a closed pipe does. */
     fun received(bytes: ByteArray) {
         if (closed) return
-        reader?.invoke(bytes, bytes.size)
+        val callback = synchronized(early) {
+            val current = reader
+            if (current == null) {
+                if (early.size < MAX_EARLY) early.addLast(bytes)
+                null
+            } else current
+        }
+        callback?.invoke(bytes, bytes.size)
     }
 
     override fun write(bytes: ByteArray) {
@@ -336,10 +357,18 @@ class RtcTransport(
     override fun close() {
         if (closed) return
         closed = true
-        reader = null
+        synchronized(early) {
+            reader = null
+            early.clear()
+        }
         val callback = onClosed
         onClosed = null
         callback?.invoke()
         onFinished(this)
+    }
+
+    private companion object {
+        /** About four maximum-size records: enough for a HELLO and a first sync. */
+        const val MAX_EARLY = 64
     }
 }

@@ -114,8 +114,7 @@ class RemoteGateway(
     @Volatile private var token = 0
     private var socket: WebSocket? = null
     private var transport: Transport? = null
-    private var deliveredPath: RtcPathPolicy.Path? = null
-    private var pathPolicy = RtcPathPolicy(RtcPathPolicy.Role.GATEWAY)
+    private var deliveredPath: RtcPathPolicy.Path? = null    private var pathPolicy = RtcPathPolicy(RtcPathPolicy.Role.GATEWAY)
     private var rtc: RemoteCarrier? = null
     private var deadline: ScheduledFuture<*>? = null
     private var reconnect: ScheduledFuture<*>? = null
