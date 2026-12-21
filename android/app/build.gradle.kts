@@ -76,7 +76,7 @@ dependencies {
     implementation(project(":core")) { exclude(group = "org.json") } // protocol and codecs, shared with the Android client
     implementation("com.google.zxing:core:3.5.4")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0") // remote mode: HTTP API and WebSocket (protocol/REMOTE.md)
+    implementation("com.squareup.okhttp3:okhttp:5.5.1") // remote mode: HTTP API and WebSocket (protocol/REMOTE.md)
     // The remote carrier's WebRTC stack (protocol/REMOTE.md §6): one ordered data channel, DTLS over SCTP.
     // Upstream's official Java/Android build; 16 KB page-size aligned for Android 15+ devices.
     implementation("io.github.webrtc-sdk:android:137.7151.05")
