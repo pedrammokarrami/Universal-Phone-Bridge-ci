@@ -1,5 +1,6 @@
 package app.tether.link
 
+import app.tether.remote.TurnConfig
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

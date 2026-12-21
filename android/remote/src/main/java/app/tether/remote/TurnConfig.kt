@@ -1,4 +1,4 @@
-package app.tether.link
+package app.tether.remote
 
 import org.json.JSONObject
 

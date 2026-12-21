@@ -4,6 +4,7 @@ import android.content.Context
 import app.tether.TetherApp
 import app.tether.core.PairingCode
 import app.tether.core.remote.RemotePairing
+import app.tether.remote.RemoteSettings
 import app.tether.screens.ScreenRunner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

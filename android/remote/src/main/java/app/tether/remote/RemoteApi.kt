@@ -1,4 +1,4 @@
-package app.tether.link
+package app.tether.remote
 
 import app.tether.core.remote.RemoteHttp
 import okhttp3.MediaType.Companion.toMediaType

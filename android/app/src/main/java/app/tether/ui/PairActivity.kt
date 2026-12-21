@@ -12,8 +12,8 @@ import android.widget.LinearLayout
 import app.tether.R
 import app.tether.core.PairingCode
 import app.tether.core.remote.RemotePairing
-import app.tether.link.RemoteApi
-import app.tether.link.RemoteSettings
+import app.tether.remote.RemoteApi
+import app.tether.remote.RemoteSettings
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter

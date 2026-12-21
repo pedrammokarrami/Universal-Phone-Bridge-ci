@@ -21,8 +21,8 @@ class TetherApp : Application() {
     lateinit var lists: app.tether.data.Lists; private set
     lateinit var hub: Hub; private set
     /** Remote mode (protocol/REMOTE.md): the room, its API client and the gateway that holds the WebSocket. */
-    lateinit var remoteSettings: app.tether.link.RemoteSettings; private set
-    lateinit var remoteApi: app.tether.link.RemoteApi; private set
+    lateinit var remoteSettings: app.tether.remote.RemoteSettings; private set
+    lateinit var remoteApi: app.tether.remote.RemoteApi; private set
     lateinit var remote: app.tether.link.RemoteGateway; private set
     /** Texts a client scheduled, sent from here at their time (also without a client). */
     lateinit var scheduled: app.tether.data.ScheduledSms; private set
@@ -39,8 +39,8 @@ class TetherApp : Application() {
         CallRegistry.app = this
         hub = Hub(this)
         scheduled = app.tether.data.ScheduledSms(this)
-        remoteSettings = app.tether.link.RemoteSettings(this)
-        remoteApi = app.tether.link.RemoteApi()
+        remoteSettings = app.tether.remote.RemoteSettings(this)
+        remoteApi = app.tether.remote.RemoteApi()
         remote = app.tether.link.RemoteGateway(
             deliverTransport = { t -> hub.onTransport(t) },
             config = { remoteSettings.load() },
@@ -48,7 +48,7 @@ class TetherApp : Application() {
             api = remoteApi,
             log = { msg -> runCatching { app.tether.link.LinkLog.add(msg) } },
             // The WebRTC data channel is offered to every client; a device without the stack keeps the relay.
-            carriers = app.tether.link.WebRtcCarrierFactory(this, remoteRtcExecutor),
+            carriers = app.tether.remote.WebRtcCarrierFactory(this, remoteRtcExecutor),
         )
         // A boot, an update or any start: the alarm for the next scheduled text (alarms do not survive a reboot).
         runCatching { scheduled.arm() }

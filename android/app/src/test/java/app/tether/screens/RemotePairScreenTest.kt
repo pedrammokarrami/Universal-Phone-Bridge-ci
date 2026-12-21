@@ -1,7 +1,7 @@
 package app.tether.screens
 
 import app.tether.R
-import app.tether.link.RemoteSettings
+import app.tether.remote.RemoteSettings
 import app.tether.screens.PhoneFixture.app
 import app.tether.screens.Screens.alert
 import app.tether.screens.Screens.dialogTexts

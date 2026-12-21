@@ -1,4 +1,4 @@
-package app.tether.link
+package app.tether.remote
 
 import android.content.Context
 import android.util.Base64
@@ -7,8 +7,9 @@ import org.json.JSONObject
 import java.security.SecureRandom
 
 /**
- * The remote room of this phone (protocol/REMOTE.md §1). The room and secret are long-lived; the secret is
- * app-private and never logged. Everything stays on this phone: the server only keeps its SHA-256.
+ * The remote room of this phone (protocol/REMOTE.md §1): on the gateway (the Android phone) the room it
+ * generated and registered; on the client the room it read from the phone's QR code. The room and secret
+ * are long-lived; the secret is app-private and never logged. The server only keeps its SHA-256.
  */
 class RemoteSettings(private val ctx: Context) {
     data class Config(

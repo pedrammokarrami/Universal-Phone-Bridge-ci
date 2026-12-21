@@ -1,13 +1,13 @@
-package app.tether.link
+package app.tether.remote
 
 import android.content.Context
 import app.tether.core.remote.RtcSignal
 import java.util.concurrent.Executor
 
 /**
- * The WebRTC carrier of one session, behind a small interface: the gateway's decision logic talks
- * to this, never to the stack, so the path rules can be tested on the JVM with a fake carrier and a
- * device without the native library simply gets `null` and stays on the WebSocket relay.
+ * The WebRTC carrier of one remote session, behind a small interface: the apps' remote controllers
+ * talk to this, never to the stack, so the path rules can be tested on the JVM with a fake carrier
+ * and a device without the native library simply gets `null` and stays on the WebSocket relay.
  */
 interface RemoteCarrier {
     /** The signaling the carrier wants relayed to the other peer (SDP, ICE). */
@@ -24,7 +24,7 @@ interface RemoteCarrier {
     val state: String
 }
 
-/** What the carrier reports back to the gateway. */
+/** What the carrier reports back to the gateway or the client. */
 class CarrierCallbacks(
     val sendSignal: (String) -> Boolean,
     val onOpen: () -> Unit,
