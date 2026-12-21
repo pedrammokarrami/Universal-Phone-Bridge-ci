@@ -254,13 +254,13 @@ class ClientLink(
                     stopped = false
                     ensureTicker()
                 }
-                remote.restart()
+                this.remote.restart()
             }
             if (bleAllowed()) ble.pair(code)
         } else {
             settings.clear()
             identity.pendingToken = null
-            remote.stop()
+            this.remote.stop()
             if (bleAllowed()) {
                 ble.pair(code)
             } else {

@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central answers shared runners with 429 Too Many Requests at busy times (the client's Robolectric
+  # runtime and the WebRTC SDK are fetched during the tests); Google's mirror of it does not.
+  TETHER_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
+
 concurrency:
   group: remote-${{ github.ref }}
   cancel-in-progress: true
