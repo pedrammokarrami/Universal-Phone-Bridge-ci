@@ -10,12 +10,22 @@ account or device that was not available), **NOT RUN**.
 | --- | --- | --- | --- |
 | Phone app APK (`app.tether.android`), `Tether-remote-<sha>-*.apk` | `Remote release candidate` workflow: `:app:assembleRelease` | owner's release keystore when the four `TETHER_*` secrets exist, otherwise the CI debug key (the file name and `SIGNING-<sha>.txt` say which) | **PASS (CI debug-signed)**; store-signed **BLOCKED** (no keystore secret in this repository) |
 | Android client APK (`app.tether.client`), `Tether-Client-remote-<sha>-*.apk` | same workflow: `:client:assembleRelease` | same | **PASS (CI debug-signed)**; store-signed **BLOCKED** |
-| iPhone app unsigned IPA, `Tether-remote-<sha>-unsigned.ipa` | `Remote release candidate` workflow: Xcode Release build, packaged with `WebRTC.framework` inside | unsigned, sideloaded with the user's own Apple ID (SideStore/AltStore/Sideloadly) | **IN PROGRESS** at report time (Release device build, job 156701940385); the iPhone Debug simulator build and `RemotePairingModelTests` passed (job 156701715711); store-signed IPA **BLOCKED** (no Apple team, certificate or provisioning profile in this repository) |
+| Android **debug** APKs, `Tether-debug-<sha>.apk` and `Tether-Client-debug-<sha>.apk` | `Remote release candidate` workflow: `:app:assembleDebug`, `:client:assembleDebug` (job `Android debug APKs`) | Android debug key, for testing only (`DEBUG-<sha>.txt`) | **PASS** (CI, SHA-256 with the APKs) |
+| Phone app and client APKs signed by the **owner's keystore**, `Tether-store-<sha>.apk` / `Tether-Client-store-<sha>.apk` | by hand: `Signed Android release (owner keystore)` workflow (`.github/workflows/release-signed.yml`) | requires `TETHER_KEYSTORE_BASE64`, `TETHER_KEYSTORE_PASSWORD`, `TETHER_KEY_ALIAS`, `TETHER_KEY_PASSWORD`; fails and names the missing secret; verifies both APKs with `apksigner` against the keystore certificate and records certificates + SHA-256 | **NOT RUN** (workflow ready; **BLOCKED** until the owner adds the secrets) |
+| iPhone app unsigned IPA, `Tether-remote-<sha>-unsigned.ipa` | `Remote release candidate` workflow: Xcode Release build, packaged with `WebRTC.framework` inside | unsigned, sideloaded with the user's own Apple ID (SideStore/AltStore/Sideloadly) | **PASS** (CI, see the run table in `PRODUCTION_READINESS_REPORT.md`) |
+| Store-signed IPA and TestFlight upload | by hand: `Signed iOS archive (TestFlight)` workflow (`.github/workflows/ios-signed.yml`) with `ios/ExportOptions.plist` | requires `IOS_TEAM_ID`, `IOS_BUNDLE_ID`, `IOS_SIGNING_CERT_P12`, `IOS_SIGNING_CERT_PASSWORD`, `IOS_PROVISIONING_PROFILE`, plus App Store Connect API key secrets for the upload; fails and names the missing secret | **NOT RUN** (workflow ready; **BLOCKED** until the owner adds the secrets); steps in [IOS_SIGNING.md](IOS_SIGNING.md) |
+| iPhone simulator build, pairing model tests | `Remote bridge` workflow `Apple app build and remote pairing tests` | unsigned (`CODE_SIGNING_ALLOWED=NO`) | **PASS** (CI) |
 | Signaling server image | `deploy/signaling.Dockerfile` in `Remote bridge` workflow (`docker build` + boot + `/healthz`) | not pushed to a registry by the workflow | **PASS (builds and boots)**; deploy **not done** (no server touched) |
+| Staging stack (signaling + coturn + Caddy internal CA) and real WebRTC end-to-end | `Remote bridge` workflow `Staging stack and real WebRTC end-to-end` (`tools/staging-up.sh`, `tools/remote-e2e/e2e.py`) | loopback only, throw-away TURN secret and Caddy internal CA | **PASS** (see `PRODUCTION_READINESS_REPORT.md` for the run); public staging host **BLOCKED** (no domain/DNS/host) |
 
-Every Android artifact is uploaded with its SHA-256 (`sha256-<sha>.txt`), the certificate it carries
-(`certificate-<sha>.txt`, `client-certificate-<sha>.txt`) and a line saying how it was signed
-(`SIGNING-<sha>.txt`). The job log states the warning when the throw-away debug key was used.
+Every Android artifact is uploaded with its SHA-256 (`sha256-<sha>.txt` or `sha256-debug-<sha>.txt`), the
+certificate it carries where applicable (`certificate-<sha>.txt`, `client-certificate-<sha>.txt`) and a line
+saying how it was signed (`SIGNING-<sha>.txt` or `DEBUG-<sha>.txt`). The `Remote release candidate` job log
+states the warning when the throw-away debug key was used.
+
+The signed workflows are manual (`Actions › Run workflow`): they never run on a push, never fall back to a
+debug key or a self-signed certificate, and never deploy anything. APNs setup for PushKit is in
+[APNS_SETUP.md](APNS_SETUP.md).
 
 ## Full CI on this branch
 
@@ -24,8 +34,10 @@ workflows cover the work:
 
 | Workflow | Triggers | What it runs |
 | --- | --- | --- |
-| `Remote bridge` (`remote.yml`) | every push, every pull request | Go signaling tests with the race detector, Kotlin core tests without the Android SDK, Swift remote tests on Linux, real coturn startup + STUN binding, signaling Docker image build + `/healthz`, `:remote:testDebugUnitTest`, the app's remote gateway/settings/TURN/RTC/pairing screen tests, the client's `RemoteClientTest` and `ClientLinkTest`, the Apple simulator build and pairing model tests |
-| `Remote release candidate` (`remote-rc.yml`) | push to `feature/remote-app-integration` and `feature/android-remote-client`, or by hand | full `:core`, `:remote`, `:client`, `:app` unit tests, `:app:assembleRelease` and `:client:assembleRelease`, the two APKs with their SHA-256 and certificates, and the unsigned IPA |
+| `Remote bridge` (`remote.yml`) | every push, every pull request | Go signaling tests with the race detector, Kotlin core tests without the Android SDK, Swift remote tests on Linux, real coturn startup + STUN binding, signaling Docker image build + `/healthz`, `:remote:testDebugUnitTest`, the app's remote gateway/settings/TURN/RTC/pairing screen tests, the client's `RemoteClientTest`, `TransportSwitchIntegrationTest`, `RemoteAudioTransportTest` and `ClientLinkTest` (with the audio measurements artifact), the loopback staging stack and real WebRTC end-to-end (`tools/remote-e2e/e2e.py`), the Apple simulator build and pairing model tests |
+| `Remote release candidate` (`remote-rc.yml`) | push to `feature/remote-app-integration` and `feature/android-remote-client`, or by hand | debug APKs of the phone app and the client (`Android debug APKs`), full `:core`, `:remote`, `:client`, `:app` unit tests, `:app:assembleRelease` and `:client:assembleRelease` (signed with the owner's keystore if its secrets exist, otherwise debug-signed), the two APKs with their SHA-256 and certificates, the unsigned IPA, and the audio measurement artifact |
+| `Signed Android release (owner keystore)` (`release-signed.yml`) | by hand only | requires the owner's keystore secrets, builds store-signed release APKs of both apps, verifies both with `apksigner` against the keystore certificate, uploads certificates + SHA-256 |
+| `Signed iOS archive (TestFlight)` (`ios-signed.yml`) | by hand only | requires the owner's Apple signing and App Store Connect secrets, archives Release signed, exports an IPA with `ios/ExportOptions.plist`, uploads it to TestFlight |
 | `CI` (`ci.yml`) | push to `main`, pull requests | the full upstream checks: coverage reports and floors, lint, release builds of both apps, Swift SDK/DocC/examples, iPhone unit and UI tests, whitespace/script/privacy/docs/feature guardrails |
 
 Nothing is merged to `main` and nothing is deployed. `ci.yml` will run on the pull request when one is opened.
@@ -85,22 +97,28 @@ renewing it (it renews while its remote link runs).
 ## Exact remaining blockers
 
 1. **Signed release APK with the owner's keystore** — BLOCKED: secrets `TETHER_KEYSTORE_BASE64`,
-   `TETHER_KEYSTORE_PASSWORD`, `TETHER_KEY_ALIAS`, `TETHER_KEY_PASSWORD` are not in the repository. Add them and
-   the same workflow builds store-signed APKs named without `-debug-signed`.
-2. **Store-signed IPA** — BLOCKED: no Apple Developer team, signing certificate or provisioning profile. The
-   unsigned IPA installs with a sideloading tool and the user's Apple ID once its `Remote release candidate` job
-   finishes (job 156701940385 was still building when this report was written).
-3. **Real devices: Android ↔ Android over the internet** — BLOCKED: needs two Android phones, a SIM in one of them
-   and a hosted signaling + TURN server with TLS. All device rows in `docs/device-matrix.md` are NOT RUN.
+   `TETHER_KEYSTORE_PASSWORD`, `TETHER_KEY_ALIAS`, `TETHER_KEY_PASSWORD` are not in the repository. Add them
+   and run `Signed Android release (owner keystore)` (or the RC workflow, which then signs with the keystore
+   too). The workflow verifies the certificate with `apksigner` and names any missing secret.
+2. **Store-signed IPA / TestFlight** — BLOCKED: no Apple Developer team, Distribution certificate,
+   provisioning profile or App Store Connect API key. Add the secrets listed in
+   [IOS_SIGNING.md](IOS_SIGNING.md) and run `Signed iOS archive (TestFlight)`. The unsigned IPA installs with
+   a sideloading tool and the user's Apple ID.
+3. **Real devices: Android ↔ Android over the internet** — BLOCKED: needs two Android phones, a SIM in one of
+   them and a hosted signaling + TURN server with TLS. All device rows in `docs/device-matrix.md` are NOT RUN;
+   the procedure is [DEVICE_TEST_PROCEDURE.md](DEVICE_TEST_PROCEDURE.md) and the helper script is
+   `tools/device-remote-test.sh`.
 4. **Android ↔ iOS and iOS ↔ iOS remote sessions** — BLOCKED: needs an iPhone, Apple signing and, for the iOS
-   client wake, an APNs `.p8` key.
-5. **Real WebRTC data channel and TURN allocation** — BLOCKED: needs the native stack on two devices and a public
-   TURN host; CI proves the apps compile and link the stack and that the path/fallback rules work with a fake
-   carrier and a real local server.
+   client wake, an APNs `.p8` key ([APNS_SETUP.md](APNS_SETUP.md)).
+5. **TURN on a public host** — BLOCKED: needs a public IPv4/firewall and a domain. The loopback staging stack
+   proves real coturn TURN allocations over UDP and TCP with the REST credentials and real WebRTC relay
+   candidates in CI; a public-network allocation is not run.
 6. **Audio quality, latency, echo and data usage on a real remote call** — BLOCKED: see
-   `docs/remote-audio-network.md` § 5.
-7. **TLS certificate and DNS for the signaling server** — BLOCKED: needs a real domain and ports 80/443
-   (`deploy/README.md`); the image itself builds and boots in CI.
+   `docs/remote-audio-network.md` § 5. The JVM transport measurements are in CI (artifact
+   `remote-audio-metrics`), not device figures.
+7. **TLS certificate and DNS for a public signaling server** — BLOCKED: needs a real domain and ports 80/443
+   (`deploy/README.md`); in CI Caddy's internal CA covers HTTPS for the staging stack
+   ([STAGING_DEPLOYMENT_GUIDE.md](../STAGING_DEPLOYMENT_GUIDE.md)).
 8. **Deployment of the signaling server and coturn** — not done by design (no deploy without the owner's
    approval); nothing was pushed or deployed from this branch.
 9. **Merge to `main`** — not done by design; the branch is pushed to `origin` and `ci` only.

@@ -4,11 +4,8 @@ set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 STAGING="$ROOT/deploy/staging"
-if [ -f "$STAGING/.env" ]; then
-  docker compose -f "$STAGING/docker-compose.yml" --env-file "$STAGING/.env" down --volumes --remove-orphans
-else
-  # Compose still interpolates TURN_SECRET while parsing; any value is enough to tear down.
-  TURN_SECRET=staging-down docker compose -f "$STAGING/docker-compose.yml" down --volumes --remove-orphans
-fi
+# Compose interpolates TURN_SECRET while parsing the file; any value is enough to stop the containers and
+# remove their volumes, so the 0600 .env is not needed (and a missing one cannot break teardown).
+TURN_SECRET=staging-down docker compose -f "$STAGING/docker-compose.yml" down --volumes --remove-orphans
 rm -f "$STAGING/ca/root.crt"
 echo "staging: stopped"

@@ -1056,12 +1056,14 @@ async def run(http: requests.Session) -> None:
                 )
                 pass_line("a new Tether handshake with new session keys after the reconnect")
 
-                # A record sealed by the previous session must not open in the new one.
+                # A record sealed by the previous session must not open in the new one: its counter matches
+                # the next expected one, its authentication does not (different session keys).
+                counter_before = rec_gw_t.session.recv_counter
                 await ws_cl2.send(stale_frame)
                 rec_gw_t.on_frame(await ws_gw2.recv(), lenient=True)
                 if rec_gw_t.rejected != ["auth failed"] or rec_gw_t.inbox:
                     fail(f"old-session record: rejected={rec_gw_t.rejected} inbox={rec_gw_t.inbox}")
-                if rec_gw_t.session.recv_counter != 0:
+                if rec_gw_t.session.recv_counter != counter_before:
                     fail("an old-session record changed the new session's receive counter")
                 pass_line("a record from the old session is refused by the new session (auth failed)")
 
@@ -1130,14 +1132,16 @@ def check_logs_and_metrics(metrics_text: str) -> None:
         "compose",
         "-f",
         os.path.join(ROOT, "deploy", "staging", "docker-compose.yml"),
-        "--env-file",
-        os.path.join(ROOT, "deploy", "staging", ".env"),
         "logs",
         "--no-color",
         "signaling",
     ]
     try:
-        result = subprocess.run(compose, capture_output=True, text=True, timeout=30)
+        # The .env (0600, written by the root-run staging-up.sh) is not needed for logs: compose only wants a
+        # value to interpolate TURN_SECRET, and the running containers already carry the real one.
+        env = dict(os.environ)
+        env["TURN_SECRET"] = "staging-logs-safe-value"
+        result = subprocess.run(compose, capture_output=True, text=True, timeout=30, env=env)
     except FileNotFoundError:
         fail("docker is required to read the signaling logs")
     if result.returncode != 0:

@@ -162,7 +162,7 @@ jobs:
       - name: Signaling logs (kept as evidence)
         if: always()
         run: |
-          docker compose -f deploy/staging/docker-compose.yml --env-file deploy/staging/.env logs --no-color signaling > staging-signaling.log 2>&1 || true
+          TURN_SECRET=staging-logs docker compose -f deploy/staging/docker-compose.yml logs --no-color signaling > staging-signaling.log 2>&1 || true
           if [ -f staging-signaling.log ]; then wc -l staging-signaling.log; fi
       - name: Upload staging evidence
         if: always()
