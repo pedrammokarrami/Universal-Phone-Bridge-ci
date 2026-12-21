@@ -13,6 +13,37 @@
     <string name="notif_link_connected">Connected to iPhone</string>
     <string name="notif_link_unpaired">Not paired. Open Tether to pair.</string>
     <string name="notif_bt_off">Bluetooth is off</string>
+    <string name="notif_remote_connecting">Connecting over the internet…</string>
+
+    <string name="remote_title">Remote access</string>
+    <string name="remote_enable">Turn on remote access</string>
+    <string name="remote_enable_sub">Reach this phone\'s SIM over the internet when it is out of Bluetooth range.</string>
+    <string name="remote_enable_help">Enter the https address of your signaling server (for example https://bridge.example.com). This phone registers a room and the new pairing code includes it; the iPhone scans that code. Calls and texts stay end-to-end encrypted: the server and TURN cannot read them. Remote uses mobile data or Wi-Fi and is off by default.</string>
+    <string name="remote_connect">Connect</string>
+    <string name="remote_bad_relay">Use an https address only, with no path or query (for example https://bridge.example.com).</string>
+    <string name="remote_on">Remote access is on</string>
+    <string name="remote_expiry_unknown">expiry not known yet</string>
+    <string name="remote_expires_days">expires in %1$d days</string>
+    <string name="remote_expires_today">expires today</string>
+    <string name="remote_expired">expired: renew, or turn it off and on again</string>
+    <string name="remote_state_off">Remote link: off</string>
+    <string name="remote_state_linked">Remote link: iPhone connected</string>
+    <string name="remote_state_waiting">Remote link: waiting for the iPhone</string>
+    <string name="remote_state_connecting">Remote link: connecting…</string>
+    <string name="remote_state_reconnecting">Remote link: reconnecting…</string>
+    <string name="remote_state_error">%1$s (%2$s)</string>
+    <string name="remote_renew">Renew</string>
+    <string name="remote_rotate">Rotate secret</string>
+    <string name="remote_disable">Turn off</string>
+    <string name="remote_working">Working…</string>
+    <string name="remote_enabled_ok">Remote access is on. The new QR code includes it.</string>
+    <string name="remote_failed">Remote setup failed: %1$s</string>
+    <string name="remote_renewed">Remote access renewed.</string>
+    <string name="remote_rotate_confirm">Rotate the room secret? The iPhone must scan the new code to reconnect.</string>
+    <string name="remote_rotated">Secret rotated. Scan the new code on the iPhone.</string>
+    <string name="remote_disable_confirm">Turn off remote access on this phone? The iPhone can then only connect over Bluetooth.</string>
+    <string name="remote_disabled">Remote access is off.</string>
+    <string name="remote_qr_included">This QR code pairs over the internet too (remote mode).</string>
 
     <string name="section_link">iPhone link</string>
     <string name="section_setup">Setup</string>

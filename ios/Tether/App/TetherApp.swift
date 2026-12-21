@@ -1,4 +1,5 @@
 import Intents
+import PushKit
 import UserNotifications
 import Perception
 import SwiftUI
@@ -26,6 +27,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Notifications.shared.setUp()
         MainActor.assumeIsolatedCompat {
             _ = AppModel.shared.calls // CXProvider must exist before a call can be reported
+            if !AppModel.runningTests { RemotePush.shared.setUp() }
         }
         return true
     }
@@ -64,6 +66,7 @@ final class Router {
     struct PairRequest: Identifiable, Equatable {
         let id = UUID()
         let code: PairingCode
+        let remote: RemotePairing?
     }
 
     /// tel: / telprompt: (as the default calling app), tether:// call links and tether://pair links. Any web page
@@ -71,9 +74,17 @@ final class Router {
     func open(url: URL) {
         if PairingCode.isPairLink(url.absoluteString) {
             tab = .link
-            // Never log the link: it holds the pairing token.
-            if let code = PairingCode.parse(url.absoluteString) { pairRequest = PairRequest(code: code) }
-            else { AppModel.shared.lastError = String(localized: "That pairing code is incomplete. Show a new code on the Android phone and scan it again.") }
+            // Never log the link: it holds the pairing token (and, in remote mode, the room secret).
+            if let code = PairingCode.parse(url.absoluteString) {
+                let remote = RemotePairing.parse(url.absoluteString)
+                if RemotePairing.hasRemoteItems(url.absoluteString), remote == nil {
+                    AppModel.shared.lastError = String(localized: "That remote pairing link is not valid. Show a new code on the Android phone and scan it again.")
+                } else {
+                    pairRequest = PairRequest(code: code, remote: remote)
+                }
+            } else {
+                AppModel.shared.lastError = String(localized: "That pairing code is incomplete. Show a new code on the Android phone and scan it again.")
+            }
             return
         }
         guard let n = DialLink.number(from: url) else { return }
@@ -117,6 +128,94 @@ final class Router {
     func compose(to number: String) {
         tab = .messages
         composeTo = number
+    }
+}
+
+/**
+ * PushKit for real incoming calls in remote mode (protocol/REMOTE.md §3.2). The signaling server sends a
+ * VoIP push only when the iPhone is offline and a real call is coming; the payload holds only the room id.
+ * The app wakes, connects the end-to-end encrypted remote link and fetches `call.state`; the existing
+ * CallController then reports the real call to CallKit. Never used for SMS or a made-up call.
+ *
+ * The PushKit token is metadata kept by the signaling server; it is uploaded over HTTPS with the room
+ * secret and is never written to a file or committed. No credentials live in the app.
+ */
+final class RemotePush: NSObject, PKPushRegistryDelegate {
+    static let shared = RemotePush()
+
+    private var registry: PKPushRegistry?
+    private var token: String?
+    private var lastUploaded: String?
+
+    /// Call once at launch (main thread): registers for VoIP pushes. No prompt, no permission dialog.
+    func setUp() {
+        guard registry == nil else { return }
+        let r = PKPushRegistry(queue: .main)
+        r.delegate = self
+        r.desiredPushTypes = [.voIP]
+        registry = r
+    }
+
+    /// Room or token changed (pair, unpair, token arrival, remote connected): tell the signaling server.
+    func refresh() {
+        DispatchQueue.main.async { self.uploadIfNeeded() }
+    }
+
+    private func uploadIfNeeded() {
+        guard let token, let cfg = (AppModel.shared.identity as? RemoteConfigStore)?.remoteConfig?.pairing else { return }
+        let key = "\(cfg.room)|\(cfg.secret)|\(token)"
+        if lastUploaded == key { return }
+        guard let url = URL(string: cfg.relay + "/v1/rooms/push"),
+              let body = RemoteHTTP.pushBody(room: cfg.room, secret: cfg.secret, role: "client", token: token) else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        request.timeoutInterval = 15
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if error == nil, (200..<300).contains(status) {
+                DispatchQueue.main.async { self?.lastUploaded = key }
+            } else {
+                NSLog("[remote] push token upload failed: %@", error?.localizedDescription ?? "HTTP \(status)")
+            }
+        }.resume()
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
+        let hex = pushCredentials.token.map { String(format: "%02x", $0) }.joined()
+        DispatchQueue.main.async {
+            self.token = hex
+            self.lastUploaded = nil
+            self.uploadIfNeeded()
+        }
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        DispatchQueue.main.async {
+            self.token = nil
+            self.lastUploaded = nil
+        }
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload,
+                      for type: PKPushType, completion: @escaping () -> Void) {
+        let body = payload.dictionaryPayload as? [String: Any]
+        let room = (body?["tether"] as? [String: Any])?["room"] as? String ?? ""
+        guard !room.isEmpty else {
+            completion()
+            return
+        }
+        Task { @MainActor in
+            AppModel.shared.handleVoipPush(room: room)
+            // The push only wakes us: wait a moment for the end-to-end encrypted call.state so CallKit
+            // reports the real call, as Apple's VoIP push rules require (never a made-up call).
+            let deadline = Date().addingTimeInterval(2.5)
+            while Date() < deadline && AppModel.shared.activeCalls.isEmpty {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            completion()
+        }
     }
 }
 

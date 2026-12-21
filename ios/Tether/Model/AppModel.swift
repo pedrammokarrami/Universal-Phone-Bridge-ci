@@ -431,6 +431,7 @@ final class AppModel {
         if linkState.isConnected { linkChanged(.searching) }
         linkState = .unpaired; hasLiveStatus = false; sentForTests = nil; pendingRead = [:]
         activeCalls = [:]; remoteCalls = []; extensionPort.inCall = false
+        (identity as? RemoteConfigStore)?.remoteConfig = nil
         data = snapshot
         pendingIds = SyncIds(sms: [], calls: []); incomingContacts = []; contactsPageStart = true
         smsIndex = [:]; pendingSms = [:]; incrementalSync = false
@@ -444,12 +445,19 @@ final class AppModel {
 
     // MARK: actions
 
-    func pair(_ code: PairingCode) {
+    func pair(_ code: PairingCode, remote: RemotePairing? = nil) {
         lastError = nil
         data = Snapshot()
         store.wipe()
         rebuildIndex()
-        link.pair(with: code)
+        if let remote, let relay = RemotePairing.normalizeRelay(remote.relay) {
+            (identity as? RemoteConfigStore)?.remoteConfig = RemoteConfig(relay: relay, room: remote.room, secret: remote.secret)
+        } else {
+            (identity as? RemoteConfigStore)?.remoteConfig = nil
+        }
+        link.pair(with: code, remote: remote)
+        RemotePush.shared.refresh()
+        AppEvents.shared.add(remote == nil ? "pair (Bluetooth)" : "pair (remote)")
     }
 
     func unpair() {
@@ -457,6 +465,19 @@ final class AppModel {
         data = Snapshot()
         store.wipe()
         rebuildIndex()
+        (identity as? RemoteConfigStore)?.remoteConfig = nil
+        RemotePush.shared.refresh()
+    }
+
+    /// The remote room this iPhone paired with (Keychain), nil in Local-only mode.
+    var remoteConfig: RemoteConfig? { (identity as? RemoteConfigStore)?.remoteConfig }
+
+    /// A PushKit VoIP push woke the app for a room: connect the remote link now; the phone's call.state
+    /// (sent end-to-end encrypted) then reports the call to CallKit.
+    func handleVoipPush(room: String) {
+        guard isPaired, remoteConfig?.room == room else { return }
+        AppEvents.shared.add("voip push")
+        link.wakeFromRemotePush(room: room)
     }
 
     /// True while an incremental sync runs: new incoming texts in it were missed while out of reach.
@@ -777,6 +798,7 @@ final class AppModel {
             flushOutbox()
             // Paired and linked: ask for the microphone now, not when a call is answered from the lock screen.
             Microphone.askIfNeeded(paired: isPaired, foreground: appActive)
+            if case .connected(let t) = s, t == "remote" { RemotePush.shared.refresh() }
         }
         if !s.isConnected && wasConnected {
             hasLiveStatus = false

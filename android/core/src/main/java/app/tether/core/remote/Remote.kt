@@ -252,3 +252,75 @@ class TransportPolicy(
     fun shouldCloseRemote(nowMs: Long): Boolean =
         remoteConnected && localConnected && !callActive && nowMs - lastTrafficAt >= remoteQuietMs
 }
+
+/** One text event from the signaling server (protocol/REMOTE.md §3.2). */
+sealed class RemoteEvent {
+    data class Hello(val role: String) : RemoteEvent()
+    data class Peer(val state: String) : RemoteEvent()
+    data class Wake(val pushed: Boolean, val reason: String?) : RemoteEvent()
+    object Pong : RemoteEvent()
+    /** JSON the server relayed from the other peer (WebRTC signaling, extensions). */
+    data class Opaque(val text: String) : RemoteEvent()
+
+    companion object {
+        /** Null when the text is not JSON at all (relayed opaque text). */
+        fun parse(text: String): RemoteEvent? {
+            val obj = try {
+                org.json.JSONObject(text)
+            } catch (e: Exception) {
+                return null
+            }
+            return when (obj.optString("t")) {
+                "hello" -> Hello(obj.optString("role"))
+                "peer" -> Peer(obj.optString("state"))
+                "wake" -> Wake(obj.optBoolean("pushed", false), obj.optString("reason").ifEmpty { null })
+                "pong" -> Pong
+                "ping" -> Pong // the server answers a socket ping itself; nothing for the app to do
+                else -> Opaque(text)
+            }
+        }
+    }
+}
+
+/** Small JSON contracts of the signaling HTTP API (protocol/REMOTE.md §2). */
+object RemoteHttp {
+    fun registerBody(room: String, secret: String, gatewayName: String): org.json.JSONObject =
+        org.json.JSONObject().put("room", room).put("secret", secret).put("gatewayName", gatewayName)
+
+    fun joinBody(room: String, secret: String, role: String): org.json.JSONObject =
+        org.json.JSONObject().put("room", room).put("secret", secret).put("role", role)
+
+    fun secretBody(room: String, secret: String): org.json.JSONObject =
+        org.json.JSONObject().put("room", room).put("secret", secret)
+
+    fun rotateBody(room: String, secret: String, newSecret: String): org.json.JSONObject =
+        org.json.JSONObject().put("room", room).put("secret", secret).put("newSecret", newSecret)
+
+    fun pushBody(room: String, secret: String, role: String, token: String): org.json.JSONObject =
+        org.json.JSONObject().put("room", room).put("secret", secret).put("role", role).put("token", token)
+
+    fun parseTicket(text: String): String? = try {
+        org.json.JSONObject(text).optString("ticket").takeIf { it.length == RemoteAuth.TICKET_LENGTH }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Room expiry in Unix ms from a register, join, renew or rotate answer. */
+    fun parseExpiresAt(text: String): Long? = try {
+        val obj = org.json.JSONObject(text)
+        when {
+            obj.has("roomExpiresAtMs") -> obj.optLong("roomExpiresAtMs").takeIf { it > 0 }
+            obj.has("expiresAtMs") -> obj.optLong("expiresAtMs").takeIf { it > 0 }
+            else -> null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** The server's own error message in a failed answer, for the UI and the link log. */
+    fun parseError(text: String): String? = try {
+        org.json.JSONObject(text).optString("error").ifEmpty { null }
+    } catch (e: Exception) {
+        null
+    }
+}

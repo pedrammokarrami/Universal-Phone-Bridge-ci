@@ -6,5 +6,8 @@
 	<true/>
 	<key>com.apple.developer.calling-app</key>
 	<true/>
+	<!-- PushKit VoIP wake (remote mode). Use "production" for an App Store/TestFlight build. -->
+	<key>aps-environment</key>
+	<string>development</string>
 </dict>
 </plist>

@@ -183,7 +183,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]bool{"ok": true})
+	expiresAt := int64(0)
+	if room, ok := s.store.Get(body.Room); ok {
+		expiresAt = room.ExpiresAt.UnixMilli()
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "expiresAtMs": expiresAt})
 }
 
 func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
@@ -200,7 +204,8 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid input")
 		return
 	}
-	if _, err := s.store.Verify(body.Room, body.Secret); err != nil {
+	room, err := s.store.Verify(body.Room, body.Secret)
+	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
@@ -209,7 +214,9 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "could not issue a ticket")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ticket": ticket, "expiresInMs": 60000})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ticket": ticket, "expiresInMs": 60000, "roomExpiresAtMs": room.ExpiresAt.UnixMilli(),
+	})
 }
 
 func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +232,11 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	expiresAt := int64(0)
+	if room, ok := s.store.Get(body.Room); ok {
+		expiresAt = room.ExpiresAt.UnixMilli()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "expiresAtMs": expiresAt})
 }
 
 func (s *Server) handleRotate(w http.ResponseWriter, r *http.Request) {
@@ -242,7 +253,11 @@ func (s *Server) handleRotate(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	expiresAt := int64(0)
+	if room, ok := s.store.Get(body.Room); ok {
+		expiresAt = room.ExpiresAt.UnixMilli()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "expiresAtMs": expiresAt})
 }
 
 func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {

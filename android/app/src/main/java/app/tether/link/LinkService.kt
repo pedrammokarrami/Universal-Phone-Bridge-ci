@@ -41,6 +41,8 @@ class LinkService : Service() {
         app.hub.addListener(uiListener)
         ble = BlePeripheral(this) { t -> app.hub.onTransport(t) }
         startBle()
+        app.remote.start()
+        watchRemoteNetwork()
         registerReceiver(btReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         LinkLog.init(this)
         LinkLog.add("service started")
@@ -86,12 +88,15 @@ class LinkService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (ble?.running != true) startBle()
+        app.remote.start()
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = null
         app.hub.removeListener(uiListener)
+        app.remote.stop()
+        if (netRegistered) runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) }
         runCatching { unregisterReceiver(btReceiver) }
         runCatching { unregisterReceiver(batteryReceiver) }
         runCatching { unregisterReceiver(usbReceiver) }
@@ -170,6 +175,20 @@ class LinkService : Service() {
         }
     }
 
+    private var netRegistered = false
+    private val netCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { app.remote.networkChanged(true) }
+        override fun onLost(network: Network) { app.remote.networkChanged(false) }
+    }
+
+    /** Remote mode follows the phone's network: a change tells the gateway to reconnect. */
+    private fun watchRemoteNetwork() {
+        runCatching {
+            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(netCallback)
+            netRegistered = true
+        }
+    }
+
     /**
      * Wi-Fi is back: start the helper at once. After a reboot Wireless debugging is off until Wi-Fi is up (turned back
      * on here); after Samsung restarted adbd on a USB unplug with Wi-Fi off, the helper is gone and only Wi-Fi can bring
@@ -205,10 +224,12 @@ class LinkService : Service() {
 
     private fun notification(): Notification {
         val c = app.hub.conn
+        val remoteOn = app.remoteSettings.load() != null
         val text = when {
-            ble != null && ble?.enabled == false -> getString(R.string.notif_bt_off)
-            !app.keys.isPaired -> getString(R.string.notif_link_unpaired)
             c?.isUp == true -> getString(R.string.notif_link_connected)
+            ble != null && ble?.enabled == false && !remoteOn -> getString(R.string.notif_bt_off)
+            !app.keys.isPaired -> getString(R.string.notif_link_unpaired)
+            remoteOn && app.remote.state in setOf("connecting", "reconnecting") -> getString(R.string.notif_remote_connecting)
             else -> getString(R.string.notif_link_waiting)
         }
         val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -234,6 +255,8 @@ class LinkService : Service() {
             .put("transport", c.transport.label).put("audio", c === app.hub.audio.target)
             .put("link", ble?.linkParams?.get(c.transport.address)).put("phy", ble?.linkPhy?.get(c.transport.address)) }))
         .put("paired", org.json.JSONArray(app.keys.centrals().map { it.name }))
+        .put("remote", JSONObject().put("state", app.remote.state).put("error", app.remote.lastError ?: "")
+            .put("enabled", app.remoteSettings.load() != null).put("expiryMs", app.remoteSettings.load()?.expiresAtMs ?: 0))
 
     /** Stops and starts the BLE peripheral (debug: after `l2cap on|off`). */
     fun restartBle() { ble?.stop(); ble?.start() }

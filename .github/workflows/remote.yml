@@ -130,6 +130,60 @@ jobs:
           fi
           echo "coturn started and answered STUN"
 
+  android-app:
+    name: Android app remote tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Remote gateway, settings and pairing screen tests
+        working-directory: android
+        run: >-
+          ./gradlew --console=plain
+          :app:testDebugUnitTest
+          --tests app.tether.link.RemoteGatewayTest
+          --tests app.tether.link.RemoteSettingsTest
+          --tests app.tether.screens.RemotePairScreenTest
+      - name: Reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-remote-reports
+          path: android/app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  apple-app:
+    name: Apple app build and remote pairing tests
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - name: Swift SDK tests on macOS (TetherLink builds here)
+        run: swift test --filter RemoteTests
+      - name: XcodeGen
+        run: brew install xcodegen && cd ios && xcodegen generate --quiet
+      - name: iPhone app build (Debug, unsigned, simulator)
+        working-directory: ios
+        run: >
+          xcodebuild -project Tether.xcodeproj -scheme Tether -configuration Debug
+          -destination 'generic/platform=iOS Simulator' -derivedDataPath build-ci
+          -skipMacroValidation CODE_SIGNING_ALLOWED=NO build -quiet
+      - name: iPhone app remote pairing model tests
+        working-directory: ios
+        run: |
+          if ! grep -q TetherTests project.yml; then echo "no app test target"; exit 0; fi
+          type=$(xcrun simctl list devicetypes | grep -m1 -oE 'iPhone [0-9]+ \(' | sed 's/ ($//')
+          udid=$(xcrun simctl create ci-tests "$type")
+          xcodebuild test -project Tether.xcodeproj -scheme Tether -destination "id=$udid" \
+            -derivedDataPath build-ci -skipMacroValidation \
+            -only-testing:TetherTests/RemotePairingModelTests -quiet
+
   docker:
     name: Signaling image builds and boots
     runs-on: ubuntu-latest

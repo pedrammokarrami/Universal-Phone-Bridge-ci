@@ -3,6 +3,7 @@
 import CoreBluetooth
 import CryptoKit
 import Foundation
+import Network
 
 public enum TetherUUID {
     public static let service = CBUUID(string: "5ABF5C3C-2BF1-4B1C-9E8E-5D153F835BD5")
@@ -19,6 +20,11 @@ public protocol IdentityStore: AnyObject {
     var peerKey: Data? { get set }
     var peerName: String? { get set }
     var peripheralID: UUID? { get set }
+}
+
+/// Stores the remote room with the identity (the app's Keychain store); stores without it stay local-only.
+public protocol RemoteConfigStore: AnyObject {
+    var remoteConfig: RemoteConfig? { get set }
 }
 
 public protocol TetherLinkDelegate: AnyObject {
@@ -77,9 +83,28 @@ public final class TetherLink: NSObject {
     private var upgradeItem: DispatchWorkItem?
     /// A call is up (ringing, dialing, active or held): the session is not restarted to try L2CAP again meanwhile.
     private var callsUp = false
+    /// Remote mode (protocol/REMOTE.md): the room, its WebSocket, the local-first policy and reconnect state.
+    private var remoteConfig: RemoteConfig?
+    private var remoteSocket: URLSessionWebSocketTask?
+    private var remoteURLSession: URLSession?
+    private var remoteSocketOpen = false
+    private var remoteConnecting = false
+    private var remotePeerReady = false
+    private var remoteAttempts = 0
+    private var remoteRetryItem: DispatchWorkItem?
+    private var remoteWatchdog: DispatchWorkItem?
+    private var remoteTicker: DispatchSourceTimer?
+    private var remotePathMonitor: NWPathMonitor?
+    private var remotePolicy = TransportPolicy()
+    /// Why remote last stopped or failed, for the Link screen (no content, only the connection state).
+    public private(set) var remoteStatus: String = "off"
     /// The app tells the link whether any call is up (after every call change), so it never restarts the session to
     /// try L2CAP again during a call.
-    public func setCallsUp(_ up: Bool) { queue.async { self.callsUp = up } }
+    public func setCallsUp(_ up: Bool) { queue.async {
+        self.callsUp = up
+        self.remotePolicy.onCall(up)
+        if !up { self.remoteTick(); self.startIfReady() }
+    } }
     private var audioBacklog = 0
     /// Round trip of the last keep-alive ping over the link, in ms (nil until one came back).
     public private(set) var lastRoundTripMs: Int?
@@ -98,15 +123,35 @@ public final class TetherLink: NSObject {
         #if os(iOS)
         if let restoreID { opts[CBCentralManagerOptionRestoreIdentifierKey] = restoreID }
         #endif
+        remoteConfig = (store as? RemoteConfigStore)?.remoteConfig
         central = CBCentralManager(delegate: self, queue: queue, options: opts)
+        startRemoteTicker()
+        startRemotePathMonitor()
     }
 
     public var isPaired: Bool { store.peerKey != nil }
 
     // MARK: - Public API (any thread)
 
-    public func pair(with code: PairingCode) {
+    public func pair(with code: PairingCode) { pair(with: code, remote: nil) }
+
+    /**
+     * Pairs with the phone. With [remote], the same link also carries the remote room (protocol/REMOTE.md):
+     * it is stored with the identity (Keychain) and the remote link starts at once when the QR was scanned
+     * away from Bluetooth. A local pairing (no remote) clears any earlier remote room.
+     */
+    public func pair(with code: PairingCode, remote: RemotePairing?) {
         queue.async {
+            if let remote, let relay = RemotePairing.normalizeRelay(remote.relay),
+               RemotePairing.validRoom(remote.room), RemotePairing.validSecret(remote.secret) {
+                let cfg = RemoteConfig(relay: relay, room: remote.room, secret: remote.secret)
+                (self.store as? RemoteConfigStore)?.remoteConfig = cfg
+                self.remoteConfig = cfg
+            } else {
+                (self.store as? RemoteConfigStore)?.remoteConfig = nil
+                self.remoteConfig = nil
+                self.stopRemote(reason: "local pairing", keepConfig: false)
+            }
             self.log("pairing with \(code.deviceName)")
             self.pairing = code
             self.foreign.clear()
@@ -116,7 +161,14 @@ public final class TetherLink: NSObject {
             self.store.peerName = code.deviceName
             self.store.peripheralID = nil
             self.disconnect(reason: "pairing")
+            self.remotePolicy = TransportPolicy()
+            self.remotePolicy.onLocal(up: false, nowMs: self.nowMs())
+            self.remoteAttempts = 0
             self.startIfReady()
+            if self.remoteConfig != nil {
+                self.stopRemote(reason: "new remote pairing", keepConfig: true)
+                self.startRemote(reason: "remote pairing")
+            }
         }
     }
 
@@ -124,6 +176,9 @@ public final class TetherLink: NSObject {
         queue.async {
             if self.state.isConnected { self.sendNow(MsgType.unpair, Empty()) }
             self.queue.asyncAfter(deadline: .now() + 0.3) {
+                (self.store as? RemoteConfigStore)?.remoteConfig = nil
+                self.remoteConfig = nil
+                self.stopRemote(reason: "unpaired", keepConfig: false)
                 self.store.peerKey = nil
                 self.store.peerName = nil
                 self.store.peripheralID = nil
@@ -179,7 +234,19 @@ public final class TetherLink: NSObject {
     }
 
     private func startIfReady() {
-        let busy = settingUp || session != nil || handshake != nil || channel != nil || transport != "none"
+        // A remote session never blocks trying Bluetooth: local is preferred and replaces remote when it connects.
+        // During a remote call Bluetooth is left for after the call (the call's transport never changes).
+        if transport == "remote" {
+            if callsUp { return }
+            if session != nil || handshake != nil {
+                if session != nil, peripheral == nil {
+                    central.scanForPeripherals(withServices: [TetherUUID.service], options: nil)
+                }
+                return
+            }
+        }
+        let busy = settingUp || channel != nil ||
+            ((session != nil || handshake != nil || transport != "none") && transport != "remote")
         switch LinkStart.step(poweredOn: central.state == .poweredOn, paired: isPaired, held: Self.phase(peripheral), sessionOrSetup: busy) {
         case .notReady, .waitForConnect, .keep: return
         case .unpaired: state = .unpaired; return
@@ -211,7 +278,32 @@ public final class TetherLink: NSObject {
     /// The app came to the foreground. Without a session, start over: a pending connect iOS has not completed (for
     /// example issued while the Android phone held its own LE link) is cancelled and issued again, with a scan, and
     /// the back-off from earlier failures is forgotten: opening the app must link within seconds.
-    public func appBecameActive() { connectAfresh("app active without a session: connecting afresh") }
+    public func appBecameActive() {
+        connectAfresh("app active without a session: connecting afresh")
+        queue.async {
+            if self.isPaired, self.transport != "remote", self.remoteConfig != nil {
+                self.remoteTick()
+                // Opening the app away from the phone should not wait for a long back-off: reconnect now.
+                if self.session == nil && self.remoteSocket == nil && !self.remoteConnecting &&
+                    !self.localLinkPresent() && self.remotePolicy.desired(nowMs: self.nowMs()) == .remote {
+                    self.startRemote(reason: "app active")
+                }
+            }
+        }
+    }
+
+    /** A PushKit VoIP push woke the app for a room: connect (or ping) the remote link now. */
+    public func wakeFromRemotePush(room: String) {
+        queue.async {
+            guard self.remoteConfig?.room == room, self.isPaired else { return }
+            if self.transport == "remote", self.session != nil {
+                self.sendNow(MsgType.ping, PingBody(ts: self.nowMs()))
+                return
+            }
+            self.remotePolicy.onLocal(up: self.localLinkPresent(), nowMs: self.nowMs())
+            self.startRemote(reason: "PushKit wake")
+        }
+    }
 
     private func connectAfresh(_ why: String) {
         queue.async {
@@ -301,6 +393,17 @@ public final class TetherLink: NSObject {
 
     private func failAndRetry(_ reason: String) {
         delegate?.link(self, didFail: reason)
+        // A remote session needs a fresh WebSocket (and the gateway a fresh Transport on its side): the
+        // same stream cannot carry a second Tether handshake once the first one failed.
+        if transport == "remote" {
+            resetSession(reason: reason)
+            closeRemoteSocket()
+            remotePolicy.onRemote(connected: false)
+            remoteStatus = "reconnecting"
+            state = isPaired ? .searching : .unpaired
+            scheduleRemoteReconnect(reason)
+            return
+        }
         // The session ended but the Bluetooth connection is still up (the Android phone closed the channel, a stalled
         // stream, a protocol error): start a new session on it. Cancelling and connecting again does not work then:
         // iOS does not complete a new connect while an LE link to the Android phone still exists, and that link
@@ -389,6 +492,7 @@ public final class TetherLink: NSObject {
         delegate?.link(self, didFail: "Pairing code expired. Show a new one on the Android phone.")
         pairing = nil
         store.peerKey = nil
+        stopRemote(reason: "pairing rejected", keepConfig: true)
         disconnect(reason: "pairing rejected")
         central.stopScan()
         state = .unpaired
@@ -441,6 +545,10 @@ public final class TetherLink: NSObject {
     }
 
     private func flush() {
+        if transport == "remote" {
+            flushRemote()
+            return
+        }
         if let ch = channel {
             let maybeOut: OutputStream? = ch.outputStream
             guard let out = maybeOut else { return }
@@ -462,6 +570,7 @@ public final class TetherLink: NSObject {
 
     private func received(_ data: Data) {
         lastReceivedAt = Date()
+        if transport == "remote" { remotePolicy.onTraffic(nowMs: nowMs()) }
         reader.append(data)
         do {
             while let r = try reader.next() { try handle(r) }
@@ -502,14 +611,28 @@ public final class TetherLink: NSObject {
                     // The Android phone does not (currently) accept this iPhone. Keep our keys – the Android phone may only be
                     // busy with a test or restoring – but back off instead of retrying every 2 s.
                     delegate?.link(self, didFail: "The Android phone does not recognise this iPhone. If you unpaired it there, pair again.")
+                    let overRemote = transport == "remote"
                     disconnect(reason: "rejected 2")
                     state = .searching   // waiting to retry, not still handshaking
-                    scheduleRetry(after: 60)
+                    if overRemote {
+                        closeRemoteSocket()
+                        remotePolicy.onRemote(connected: false)
+                        scheduleRemoteReconnect("rejected 2")
+                    } else {
+                        scheduleRetry(after: 60)
+                    }
                     return
                 case 4:
+                    let overRemote = transport == "remote"
                     disconnect(reason: "peripheral busy")
                     state = .searching   // waiting to retry, not still handshaking
-                    scheduleRetry(after: 5)
+                    if overRemote {
+                        closeRemoteSocket()
+                        remotePolicy.onRemote(connected: false)
+                        scheduleRemoteReconnect("busy")
+                    } else {
+                        scheduleRetry(after: 5)
+                    }
                     return
                 default:
                     break
@@ -531,8 +654,18 @@ public final class TetherLink: NSObject {
                 pairingRejectTimer?.cancel(); pairingRejectTimer = nil
                 log("paired")
             }
-            if let p = peripheral { store.peripheralID = p.identifier }
-            central.stopScan()
+            if transport == "remote" {
+                remoteStatus = "connected"
+                remotePolicy.onRemote(connected: true)
+                remotePolicy.onTraffic(nowMs: nowMs())
+                remoteAttempts = 0
+                remoteRetryItem?.cancel(); remoteRetryItem = nil
+                // Keep looking for Bluetooth: local is preferred and replaces remote when it connects.
+                if !callsUp { central.scanForPeripherals(withServices: [TetherUUID.service], options: nil) }
+            } else {
+                if let p = peripheral { store.peripheralID = p.identifier }
+                central.stopScan()
+            }
             state = .connected(transport: transport)
             sessionSince = Date()
             restartsOnOpenConnection = 0
@@ -646,6 +779,18 @@ extension TetherLink: CBCentralManagerDelegate {
         l2capOpenFailed = false; upgradeTries = 0
         log("connected \(p.identifier)")
         cancelledByUs = nil
+        if transport == "remote", remoteConfig != nil {
+            // Local is preferred, but an active call keeps its transport until it ends (setCallsUp starts Bluetooth again).
+            if callsUp {
+                log("local link connected during a remote call: remote kept")
+                cancelledByUs = p.identifier
+                peripheral = nil
+                central.cancelPeripheralConnection(p)
+                return
+            }
+            log("local link connected: replacing the remote session")
+            stopRemote(reason: "local link connected", keepConfig: true)
+        }
         state = .connecting
         if settingUp { return }
         settingUp = true
@@ -654,6 +799,12 @@ extension TetherLink: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        if transport == "remote" {
+            log("local connect failed while remote is up: \(Self.describe(error))")
+            if peripheral === p { peripheral = nil }
+            scheduleRetry(after: 5)
+            return
+        }
         failAndRetry("connect failed: \(Self.describe(error))")
     }
 
@@ -667,6 +818,13 @@ extension TetherLink: CBCentralManagerDelegate {
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         // The disconnect we caused ourselves (failAndRetry already reconnected): not a second failure.
         if cancelledByUs == p.identifier { cancelledByUs = nil; log("disconnected (by us)"); return }
+        // A Bluetooth connect failed or ended while a remote session is up: the remote session stays, Bluetooth retries.
+        if transport == "remote" {
+            log("Bluetooth disconnected while remote is up: \(Self.describe(error))")
+            if peripheral === p { peripheral = nil }
+            scheduleRetry(after: 5)
+            return
+        }
         // A connect that never connected and ends without an error was cancelled by us (opening the app, the connect
         // watchdog): not a failure. Treating it as one tore down the connect that replaced it and, after three, put
         // the app into back-off right when it should connect (seen 2026-11-22 after closing and reopening the app).
@@ -829,6 +987,320 @@ extension TetherLink: StreamDelegate {
         default:
             break
         }
+    }
+}
+
+// MARK: - Remote mode (tether-relay/1)
+
+extension TetherLink {
+    private func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    /// True while a Bluetooth session is present or being set up (local is preferred over remote).
+    private func localLinkPresent() -> Bool {
+        if transport == "remote" { return false }
+        return settingUp || channel != nil || session != nil || handshake != nil || transport != "none" ||
+            peripheral?.state == .connected || state.isConnected
+    }
+
+    private func startRemoteTicker() {
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 2, repeating: 2)
+        t.setEventHandler { [weak self] in self?.remoteTick() }
+        t.resume()
+        remoteTicker = t
+    }
+
+    private func startRemotePathMonitor() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            self?.queue.async {
+                guard let self else { return }
+                if path.status == .satisfied {
+                    self.remoteTick()
+                } else {
+                    self.log("remote: no network")
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "tether.remote.path"))
+        remotePathMonitor = monitor
+    }
+
+    /// Local-first policy (protocol/TRANSPORT.md): Bluetooth wins; remote starts after 10 s without it and
+    /// never closes while a call is up; when Bluetooth returns, remote closes after the link is quiet.
+    private func remoteTick() {
+        guard isPaired, let cfg = remoteConfig, cfg.pairing != nil else {
+            if transport == "remote" || remoteSocket != nil {
+                stopRemote(reason: "remote config cleared", keepConfig: false)
+            } else {
+                remoteStatus = "off"
+            }
+            return
+        }
+        let now = nowMs()
+        remotePolicy.onLocal(up: localLinkPresent(), nowMs: now)
+        remotePolicy.onCall(callsUp)
+        remotePolicy.onRemote(connected: transport == "remote" || remoteSocket != nil)
+        if remotePolicy.desired(nowMs: now) == .remote, transport != "remote", remoteSocket == nil,
+           !remoteConnecting, remoteRetryItem == nil {
+            startRemote(reason: "local link is not available")
+        }
+        if remotePolicy.shouldCloseRemote(nowMs: now), transport == "remote" {
+            stopRemote(reason: "local link is back", keepConfig: true)
+        }
+        if remoteStatus == "off" { remoteStatus = "waiting" }
+    }
+
+    private func startRemote(reason: String) {
+        guard isPaired, let cfg = remoteConfig, cfg.pairing != nil, transport != "remote" else { return }
+        guard remoteSocket == nil, !remoteConnecting, remoteRetryItem == nil else { return }
+        if reason != "remote pairing", localLinkPresent() { return }
+        remoteConnecting = true
+        remoteStatus = "connecting"
+        log("remote: \(reason): joining room")
+        guard let url = URL(string: cfg.relay + "/v1/rooms/join") else {
+            remoteConnecting = false
+            scheduleRemoteReconnect("bad relay URL")
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = RemoteHTTP.joinBody(room: cfg.room, secret: cfg.secret, role: "client")
+        request.timeoutInterval = 15
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            guard let self else { return }
+            self.queue.async {
+                guard self.remoteConfig == cfg, self.isPaired, self.remoteConnecting else {
+                    self.remoteConnecting = false
+                    return
+                }
+                if let error {
+                    self.remoteConnecting = false
+                    self.scheduleRemoteReconnect("join: \(error.localizedDescription)")
+                    return
+                }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard let data, (200..<300).contains(status), let join = RemoteHTTP.parseJoin(data) else {
+                    let message = data.flatMap(RemoteHTTP.parseError) ?? "server error \(status)"
+                    self.remoteConnecting = false
+                    self.scheduleRemoteReconnect(message)
+                    return
+                }
+                if let expiry = join.roomExpiresAtMs { self.updateRemoteExpiry(expiry) }
+                self.openRemoteSocket(cfg: cfg, ticket: join.ticket)
+            }
+        }.resume()
+    }
+
+    private func updateRemoteExpiry(_ expiry: Int64) {
+        guard var cfg = remoteConfig, cfg.expiresAtMs != expiry else { return }
+        cfg.expiresAtMs = expiry
+        remoteConfig = cfg
+        (store as? RemoteConfigStore)?.remoteConfig = cfg
+    }
+
+    private func openRemoteSocket(cfg: RemoteConfig, ticket: String) {
+        guard remoteConnecting else { return }
+        guard let url = RemoteHTTP.wsURL(relay: cfg.relay) else {
+            remoteConnecting = false
+            scheduleRemoteReconnect("bad relay URL")
+            return
+        }
+        let configuration = URLSessionConfiguration.default
+        configuration.waitsForConnectivity = false
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        remoteURLSession = session
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(ticket)", forHTTPHeaderField: "Authorization")
+        let task = session.webSocketTask(with: request)
+        task.maximumMessageSize = 200_000
+        remoteSocket = task
+        remoteSocketOpen = false
+        remotePeerReady = false
+        task.resume()
+        receiveRemote(task)
+        armRemotePeerWatchdog(for: task)
+    }
+
+    private func receiveRemote(_ task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let message):
+                self.queue.async {
+                    guard self.remoteSocket === task else { return }
+                    switch message {
+                    case .data(let data):
+                        self.received(data)
+                    case .string(let text):
+                        self.handleRemoteText(text)
+                    @unknown default:
+                        break
+                    }
+                    self.receiveRemote(task)
+                }
+            case .failure(let error):
+                self.queue.async { self.remoteSocketClosed(task, reason: error.localizedDescription) }
+            }
+        }
+    }
+
+    private func handleRemoteText(_ text: String) {
+        remotePolicy.onTraffic(nowMs: nowMs())
+        guard let event = RemoteEvent.parse(text) else { return }
+        switch event {
+        case .peer(let state):
+            if state == "joined" {
+                remotePeerReady = true
+                remoteWatchdog?.cancel(); remoteWatchdog = nil
+                remoteStatus = "handshaking"
+                if transport == "none", session == nil, handshake == nil {
+                    openTransport("remote")
+                }
+            } else if state == "left" {
+                remotePeerReady = false
+                if transport == "remote" {
+                    resetSession(reason: "remote peer left")
+                    remoteStatus = "waiting"
+                    state = isPaired ? .searching : .unpaired
+                }
+                if let task = remoteSocket { armRemotePeerWatchdog(for: task) }
+            }
+        case .pong:
+            break
+        default:
+            break
+        }
+    }
+
+    private func armRemotePeerWatchdog(for task: URLSessionWebSocketTask) {
+        remoteWatchdog?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.remoteSocket === task, !self.remotePeerReady, self.transport != "remote" else { return }
+            self.log("remote: no peer yet, reconnecting")
+            self.closeRemoteSocket()
+            self.remotePolicy.onRemote(connected: false)
+            if self.transport == "remote" {
+                self.resetSession(reason: "remote peer timeout")
+                self.state = self.isPaired ? .searching : .unpaired
+            }
+            self.remoteConnecting = false
+            self.scheduleRemoteReconnect("peer timeout")
+        }
+        remoteWatchdog = item
+        queue.asyncAfter(deadline: .now() + 20, execute: item)
+    }
+
+    /// Sends the buffered Tether record(s) as one binary WebSocket frame (records are written one at a time).
+    private func flushRemote() {
+        guard remoteSocketOpen, let task = remoteSocket else { return }
+        if outBuffer.isEmpty { return }
+        let chunk = outBuffer
+        outBuffer = Data()
+        audioBacklog = 0
+        remotePolicy.onTraffic(nowMs: nowMs())
+        task.send(.data(chunk)) { [weak self] error in
+            guard let error else { return }
+            self?.queue.async {
+                guard let self, self.remoteSocket === task else { return }
+                self.log("remote send failed: \(error.localizedDescription)")
+                self.remoteSocketClosed(task, reason: "send: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func closeRemoteSocket() {
+        remoteWatchdog?.cancel(); remoteWatchdog = nil
+        let task = remoteSocket
+        remoteSocket = nil
+        remoteSocketOpen = false
+        remoteConnecting = false
+        remotePeerReady = false
+        remoteURLSession?.invalidateAndCancel()
+        remoteURLSession = nil
+        task?.cancel(with: .normalClosure, reason: nil)
+    }
+
+    private func remoteSocketClosed(_ task: URLSessionWebSocketTask, reason: String) {
+        guard remoteSocket === task else { return }
+        remoteSocket = nil
+        remoteSocketOpen = false
+        remoteConnecting = false
+        remotePeerReady = false
+        remoteWatchdog?.cancel(); remoteWatchdog = nil
+        remoteURLSession?.invalidateAndCancel()
+        remoteURLSession = nil
+        remotePolicy.onRemote(connected: false)
+        if transport == "remote" {
+            resetSession(reason: "remote \(reason)")
+            state = isPaired ? .searching : .unpaired
+        }
+        remoteStatus = "reconnecting"
+        scheduleRemoteReconnect(reason)
+    }
+
+    private func stopRemote(reason: String, keepConfig: Bool) {
+        remoteRetryItem?.cancel(); remoteRetryItem = nil
+        closeRemoteSocket()
+        remotePolicy.onRemote(connected: false)
+        if transport == "remote" {
+            resetSession(reason: reason)
+            state = isPaired ? .searching : .unpaired
+        }
+        if !keepConfig {
+            remoteConfig = nil
+            (store as? RemoteConfigStore)?.remoteConfig = nil
+            remoteStatus = "off"
+        } else {
+            remoteStatus = remoteConfig == nil ? "off" : "waiting"
+        }
+    }
+
+    private func scheduleRemoteReconnect(_ reason: String) {
+        guard isPaired, remoteConfig != nil else { return }
+        remoteRetryItem?.cancel()
+        remoteAttempts += 1
+        let delays: [Double] = [1, 2, 5, 10, 30]
+        let base = delays[min(max(remoteAttempts - 1, 0), delays.count - 1)]
+        let delay = base + Double.random(in: 0...0.5)
+        remoteStatus = "reconnecting"
+        log("remote: reconnecting in \(Int(delay)) s (\(reason))")
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.remoteRetryItem = nil
+            self.remoteTick()
+            if self.remoteSocket == nil, !self.remoteConnecting, self.isPaired, self.remoteConfig != nil,
+               self.transport != "remote", self.remotePolicy.desired(nowMs: self.nowMs()) == .remote {
+                self.startRemote(reason: "reconnect")
+            }
+        }
+        remoteRetryItem = item
+        queue.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+}
+
+extension TetherLink: URLSessionWebSocketDelegate {
+    public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        queue.async {
+            guard self.remoteSocket === webSocketTask else { return }
+            self.remoteSocketOpen = true
+            self.remoteConnecting = false
+            self.remoteAttempts = 0
+            self.remotePolicy.onRemote(connected: true)
+            self.remoteStatus = "waiting"
+            if !self.state.isConnected { self.state = self.isPaired ? .connecting : .unpaired }
+            if !self.outBuffer.isEmpty { self.flushRemote() }
+        }
+    }
+
+    public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        queue.async { self.remoteSocketClosed(webSocketTask, reason: "closed \(closeCode.rawValue)") }
+    }
+
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let ws = task as? URLSessionWebSocketTask, let error else { return }
+        queue.async { self.remoteSocketClosed(ws, reason: error.localizedDescription) }
     }
 }
 

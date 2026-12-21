@@ -184,6 +184,34 @@ class RemoteTest {
         assertTrue(policy.shouldCloseRemote(260_000))
     }
 
+    @Test fun serverEventsAndHttpContracts() {
+        assertEquals(RemoteEvent.Hello("client"), RemoteEvent.parse("{\"t\":\"hello\",\"role\":\"client\"}"))
+        assertEquals(RemoteEvent.Peer("joined"), RemoteEvent.parse("{\"t\":\"peer\",\"state\":\"joined\"}"))
+        assertEquals(RemoteEvent.Peer("left"), RemoteEvent.parse("{\"t\":\"peer\",\"state\":\"left\"}"))
+        assertEquals(RemoteEvent.Wake(true, null), RemoteEvent.parse("{\"t\":\"wake\",\"pushed\":true}"))
+        assertEquals(RemoteEvent.Wake(false, "client online"), RemoteEvent.parse("{\"t\":\"wake\",\"pushed\":false,\"reason\":\"client online\"}"))
+        assertEquals(RemoteEvent.Pong, RemoteEvent.parse("{\"t\":\"pong\"}"))
+        assertNull(RemoteEvent.parse("not json"))
+        assertEquals(RemoteEvent.Opaque("{\"t\":\"offer\"}"), RemoteEvent.parse("{\"t\":\"offer\"}"))
+
+        val room = vectors.getString("room")
+        val secret = vectors.getString("secret")
+        val join = RemoteHttp.joinBody(room, secret, "gateway")
+        assertEquals("gateway", join.getString("role"))
+        assertEquals(secret, join.getString("secret"))
+        assertEquals("new", RemoteHttp.rotateBody(room, secret, "new").getString("newSecret"))
+
+        val ticket = "A".repeat(43)
+        assertEquals(ticket, RemoteHttp.parseTicket("{\"ticket\":\"$ticket\",\"expiresInMs\":60000,\"roomExpiresAtMs\":123}"))
+        assertNull(RemoteHttp.parseTicket("{\"ticket\":\"short\"}"))
+        assertNull(RemoteHttp.parseTicket("not json"))
+        assertEquals(123L, RemoteHttp.parseExpiresAt("{\"roomExpiresAtMs\":123}"))
+        assertEquals(456L, RemoteHttp.parseExpiresAt("{\"expiresAtMs\":456}"))
+        assertNull(RemoteHttp.parseExpiresAt("{\"ok\":true}"))
+        assertEquals("wrong room or secret", RemoteHttp.parseError("{\"error\":\"wrong room or secret\"}"))
+        assertNull(RemoteHttp.parseError("{}"))
+    }
+
     @Test fun unavailableRemoteAndRepeatedEvents() {
         val policy = TransportPolicy()
         policy.onLocal(false, 0)

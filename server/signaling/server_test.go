@@ -143,6 +143,9 @@ func (e *testEnv) mustJoin(room, secret, role string) string {
 	if got, _ := body["expiresInMs"].(float64); got != 60000 {
 		e.t.Fatalf("expiresInMs: %v", body["expiresInMs"])
 	}
+	if got, _ := body["roomExpiresAtMs"].(float64); got <= 0 {
+		e.t.Fatalf("roomExpiresAtMs: %v", body["roomExpiresAtMs"])
+	}
 	return ticket
 }
 
@@ -361,14 +364,18 @@ func TestRegisterJoinRotateRenewPushAndTurn(t *testing.T) {
 	if status, _ := env.post("/v1/rooms/renew", map[string]any{"room": room, "secret": testBytes(t, 32)}); status != http.StatusUnauthorized {
 		t.Fatalf("renew wrong secret: %d", status)
 	}
-	if status, _ := env.post("/v1/rooms/renew", map[string]any{"room": room, "secret": secret}); status != http.StatusOK {
+	if status, body := env.post("/v1/rooms/renew", map[string]any{"room": room, "secret": secret}); status != http.StatusOK {
 		t.Fatalf("renew: %d", status)
+	} else if got, _ := body["expiresAtMs"].(float64); got <= 0 {
+		t.Fatalf("renew expiry: %v", body)
 	}
 
 	// Rotation revokes the old secret.
 	newSecret := testBytes(t, 32)
-	if status, _ := env.post("/v1/rooms/rotate", map[string]any{"room": room, "secret": secret, "newSecret": newSecret}); status != http.StatusOK {
+	if status, body := env.post("/v1/rooms/rotate", map[string]any{"room": room, "secret": secret, "newSecret": newSecret}); status != http.StatusOK {
 		t.Fatalf("rotate: %d", status)
+	} else if got, _ := body["expiresAtMs"].(float64); got <= 0 {
+		t.Fatalf("rotate expiry: %v", body)
 	}
 	if status, _ := env.join(room, secret, "client"); status != http.StatusUnauthorized {
 		t.Fatalf("old secret after rotate: %d", status)

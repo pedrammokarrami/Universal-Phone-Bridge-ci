@@ -95,9 +95,13 @@ struct RootView: View {
                 return Alert(
                     title: Text("Pair with \(name)?"),
                     message: Text(model.isPaired
-                        ? "This replaces the current pairing and removes the synced data from this iPhone."
-                        : "Calls, texts, contacts and call history of that phone will come to this iPhone over Bluetooth."),
-                    primaryButton: .default(Text("Pair")) { model.pair(req.code) },
+                        ? (req.remote == nil
+                            ? "This replaces the current pairing and removes the synced data from this iPhone."
+                            : "This replaces the current pairing and removes the synced data from this iPhone. Calls, texts, contacts and call history will come over the internet, end-to-end encrypted; the relay cannot read them.")
+                        : (req.remote == nil
+                            ? "Calls, texts, contacts and call history of that phone will come to this iPhone over Bluetooth."
+                            : "Calls, texts, contacts and call history of that phone will come to this iPhone over the internet, end-to-end encrypted; the relay cannot read them.")),
+                    primaryButton: .default(Text("Pair")) { model.pair(req.code, remote: req.remote) },
                     secondaryButton: .cancel())
             }
         }

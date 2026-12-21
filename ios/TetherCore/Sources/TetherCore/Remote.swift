@@ -163,6 +163,19 @@ public struct RemotePairing: Equatable, Sendable {
         return RemotePairing(relay: relay, room: room, secret: secret)
     }
 
+    /// True when a pairing link carries remote items (so an invalid value must not silently pair locally).
+    public static func hasRemoteItems(_ link: String) -> Bool {
+        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let q = text.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).dropFirst().first else {
+            return false
+        }
+        return q.split(separator: "&").contains { item in
+            let raw = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            let key = percentDecode(raw) ?? raw
+            return key == "relay" || key == "room" || key == "secret"
+        }
+    }
+
     /// The Tether pair link with the three remote items added, or nil when it is not one.
     public static func withRemote(_ pairLink: String, remote: RemotePairing) -> String? {
         let text = pairLink.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -270,5 +283,114 @@ public struct TransportPolicy: Sendable {
     /// True when a remote link that is up should now be closed because local is back and idle.
     public func shouldCloseRemote(nowMs: Int64) -> Bool {
         remoteConnected && localConnected && !callActive && nowMs - lastTrafficAt >= remoteQuietMs
+    }
+}
+
+/// The remote room this iPhone paired with, stored with its identity (Keychain) when the link carried remote info.
+public struct RemoteConfig: Codable, Equatable, Sendable {
+    public var relay: String
+    public var room: String
+    public var secret: String
+    public var expiresAtMs: Int64?
+
+    public init(relay: String, room: String, secret: String, expiresAtMs: Int64? = nil) {
+        self.relay = relay
+        self.room = room
+        self.secret = secret
+        self.expiresAtMs = expiresAtMs
+    }
+
+    public var pairing: RemotePairing? {
+        guard let relay = RemotePairing.normalizeRelay(relay), RemotePairing.validRoom(room),
+              RemotePairing.validSecret(secret) else { return nil }
+        return RemotePairing(relay: relay, room: room, secret: secret)
+    }
+}
+
+/// One text event from the signaling server (protocol/REMOTE.md §3.2).
+public enum RemoteEvent: Equatable, Sendable {
+    case hello(role: String)
+    case peer(state: String)
+    case wake(pushed: Bool, reason: String?)
+    case pong
+    /// JSON the server relayed from the other peer (WebRTC signaling, extensions).
+    case opaque(String)
+
+    /// Nil when the text is not JSON at all (relayed opaque text).
+    public static func parse(_ data: Data) -> RemoteEvent? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        switch obj["t"] as? String {
+        case "hello": return .hello(role: obj["role"] as? String ?? "")
+        case "peer": return .peer(state: obj["state"] as? String ?? "")
+        case "wake":
+            let reason = obj["reason"] as? String
+            return .wake(pushed: obj["pushed"] as? Bool ?? false, reason: reason?.isEmpty == true ? nil : reason)
+        case "pong", "ping": return .pong
+        default: return .opaque(String(decoding: data, as: UTF8.self))
+        }
+    }
+
+    public static func parse(_ text: String) -> RemoteEvent? { parse(Data(text.utf8)) }
+}
+
+/// Small JSON contracts of the signaling HTTP API (protocol/REMOTE.md §2).
+public enum RemoteHTTP {
+    public static func registerBody(room: String, secret: String, gatewayName: String) -> Data? {
+        try? JSONSerialization.data(withJSONObject: ["room": room, "secret": secret, "gatewayName": gatewayName], options: [.sortedKeys])
+    }
+
+    public static func joinBody(room: String, secret: String, role: String) -> Data? {
+        try? JSONSerialization.data(withJSONObject: ["room": room, "secret": secret, "role": role], options: [.sortedKeys])
+    }
+
+    public static func secretBody(room: String, secret: String) -> Data? {
+        try? JSONSerialization.data(withJSONObject: ["room": room, "secret": secret], options: [.sortedKeys])
+    }
+
+    public static func rotateBody(room: String, secret: String, newSecret: String) -> Data? {
+        try? JSONSerialization.data(withJSONObject: ["room": room, "secret": secret, "newSecret": newSecret], options: [.sortedKeys])
+    }
+
+    public static func pushBody(room: String, secret: String, role: String, token: String) -> Data? {
+        try? JSONSerialization.data(withJSONObject: ["room": room, "secret": secret, "role": role, "token": token], options: [.sortedKeys])
+    }
+
+    public static func parseJoin(_ data: Data) -> (ticket: String, roomExpiresAtMs: Int64?)? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ticket = obj["ticket"] as? String, ticket.unicodeScalars.count == RemoteAuth.ticketLength else { return nil }
+        let expiry = (obj["roomExpiresAtMs"] as? NSNumber)?.int64Value
+        return (ticket, expiry)
+    }
+
+    /// Room expiry in Unix ms from a register, join, renew or rotate answer.
+    public static func parseExpiresAt(_ data: Data) -> Int64? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        for key in ["roomExpiresAtMs", "expiresAtMs"] {
+            if let value = (obj[key] as? NSNumber)?.int64Value, value > 0 { return value }
+        }
+        return nil
+    }
+
+    /// The signaling WebSocket address for a relay origin (https → wss, http → ws; tests use http).
+    public static func wsURL(relay: String, path: String = "/v1/ws") -> URL? {
+        let trimmed = relay.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base: String
+        if trimmed.lowercased().hasPrefix("https://") {
+            base = "wss://" + String(trimmed.dropFirst("https://".count))
+        } else if trimmed.lowercased().hasPrefix("http://") {
+            base = "ws://" + String(trimmed.dropFirst("http://".count))
+        } else {
+            return nil
+        }
+        let trimmedBase = base.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard URL(string: trimmedBase) != nil else { return nil }
+        return URL(string: trimmedBase + path)
+    }
+
+    /// The server's own error message in a failed answer, for the UI and the link log.
+    public static func parseError(_ data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let message = obj["error"] as? String, !message.isEmpty else { return nil }
+        return message
     }
 }

@@ -23,6 +23,18 @@ struct LinkView: View {
                         status: stateLine,
                         linkState: model.linkState
                     ) { scanning = true }
+                    if let r = model.remoteConfig {
+                        Section("Remote access") {
+                            LabeledContent("Relay", value: URL(string: r.relay)?.host ?? r.relay)
+                            LabeledContent("State", value: remoteLine)
+                            if let expiry = r.expiresAtMs {
+                                LabeledContent("Room expires", value: Date(timeIntervalSince1970: Double(expiry) / 1000)
+                                    .formatted(date: .abbreviated, time: .omitted))
+                            }
+                        } footer: {
+                            Text("Scan the new code from Tether on the Android phone; it includes this remote room.")
+                        }
+                    }
                 } else {
                     Section {
                         HStack(spacing: 14) {
@@ -42,6 +54,21 @@ struct LinkView: View {
                         }
                         .padding(.vertical, 6)
                         .accessibilityIdentifier("link.peer")
+                    }
+
+                    if let r = model.remoteConfig {
+                        Section {
+                            LabeledContent("Relay", value: URL(string: r.relay)?.host ?? r.relay)
+                            LabeledContent("State", value: remoteLine)
+                            if let expiry = r.expiresAtMs {
+                                LabeledContent("Room expires", value: Date(timeIntervalSince1970: Double(expiry) / 1000)
+                                    .formatted(date: .abbreviated, time: .omitted))
+                            }
+                        } header: {
+                            Text("Remote access")
+                        } footer: {
+                            Text("Calls and texts travel end-to-end encrypted through the relay; the relay cannot read them. Remote starts when Bluetooth is out of range and stops when Bluetooth is back. A call keeps its transport until it ends.")
+                        }
                     }
 
                     Section {
@@ -288,9 +315,9 @@ struct LinkView: View {
             .onChangeCompat(of: model.linkState.isConnected) { up in if up { model.refreshNet() } }
             // Full screen: nothing of the Link tab shows around or behind the camera.
             .fullScreenCover(isPresented: $scanning) {
-                PairingView { code in
+                PairingView { code, remote in
                     scanning = false
-                    if let code { model.pair(code) }
+                    if let code { model.pair(code, remote: remote) }
                 }
                 .environment(\.appModel, AppModel.shared)
             }
@@ -303,12 +330,23 @@ struct LinkView: View {
 
     private var stateLine: String {
         switch model.linkState {
-        case .connected(let t): String(localized: "Connected over \(t == "l2cap" ? "L2CAP" : "GATT")")
+        case .connected(let t):
+            t == "remote" ? String(localized: "Connected over the internet") : String(localized: "Connected over \(t == "l2cap" ? "L2CAP" : "GATT")")
         case .connecting, .handshaking: String(localized: "Connecting…")
         case .searching: model.isPaired ? String(localized: "Searching for Android phone…") : String(localized: "Not paired")
         case .poweredOff: String(localized: "Bluetooth is off")
         case .unauthorized: String(localized: "Allow Bluetooth for Tether in Settings")
         case .unpaired: String(localized: "Not paired")
+        }
+    }
+
+    private var remoteLine: String {
+        switch model.linkState {
+        case .connected(let t):
+            t == "remote" ? String(localized: "Connected over the internet") : String(localized: "Bluetooth is connected (remote standing by)")
+        case .connecting, .handshaking: String(localized: "Connecting…")
+        case .searching: String(localized: "Waiting for Bluetooth or the internet")
+        default: String(localized: "Not connected")
         }
     }
 }
@@ -463,10 +501,12 @@ private struct SetupGuideSection: View {
                  detail: "In Tether on Android, tap Pair iPhone. The QR code is available for five minutes.")
             step(3, title: "Scan with this device",
                  detail: "Keep both phones nearby. Scan it here, or point this iPhone's Camera at it and tap Open in Cellular. You can also enter the code manually from the scanner.")
+            step(4, title: "Away from Bluetooth",
+                 detail: "Turn on Remote access in Tether on Android and scan the new code. The same code then connects over the internet, end-to-end encrypted, when Bluetooth is out of range.")
         } header: {
             Text("Set up")
         } footer: {
-            Label("Calls and texts stay on your devices and travel over an encrypted Bluetooth link.",
+            Label("Calls and texts stay on your devices and travel over an encrypted link: Bluetooth, or the internet when remote access is on.",
                   systemImage: "lock.shield")
         }
     }
@@ -911,7 +951,7 @@ struct NetToggle: View {
 /// Presents the camera and the manual code entry as separate screens.
 struct PairingView: View {
     @Environment(\.scenePhase) private var scenePhase
-    let done: (PairingCode?) -> Void
+    let done: (PairingCode?, RemotePairing?) -> Void
     @State private var error: String?
     @State private var manual = false
     @State private var cameraState: QRScanner.State = .starting
@@ -959,7 +999,7 @@ struct PairingView: View {
             .navigationTitle("Scan Pairing Code")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil) }.accessibilityIdentifier("pairing.cancel") }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil, nil) }.accessibilityIdentifier("pairing.cancel") }
             }
         }
         .tint(accent)
@@ -971,9 +1011,9 @@ struct PairingView: View {
             }
         }
         .sheet(isPresented: $manual) {
-            ManualPairingView { code in
+            ManualPairingView { code, remote in
                 manual = false
-                if let code { finish(code) }
+                if let code { finish(code, remote) }
             }
             .tint(accent)
         }
@@ -1041,19 +1081,25 @@ struct PairingView: View {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             return
         }
+        let remote = RemotePairing.parse(text)
+        if RemotePairing.hasRemoteItems(text), remote == nil {
+            error = String(localized: "That remote pairing link is not valid. Show a new code on the Android phone and scan it again.")
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            return
+        }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        finish(code)
+        finish(code, remote)
     }
 
-    private func finish(_ code: PairingCode) {
+    private func finish(_ code: PairingCode, _ remote: RemotePairing?) {
         guard !completed else { return }
         completed = true
-        done(code)
+        done(code, remote)
     }
 }
 
 struct ManualPairingView: View {
-    let done: (PairingCode?) -> Void
+    let done: (PairingCode?, RemotePairing?) -> Void
     @State private var typed = ""
     @State private var error: String?
     @FocusState private var focused: Bool
@@ -1099,7 +1145,7 @@ struct ManualPairingView: View {
             .navigationTitle("Enter Code Manually")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil) }.accessibilityIdentifier("pairing.manual.cancel") }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil, nil) }.accessibilityIdentifier("pairing.manual.cancel") }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Pair", action: use).disabled(trimmedCode.isEmpty).accessibilityIdentifier("pairing.manual.pair")
                 }
@@ -1110,8 +1156,16 @@ struct ManualPairingView: View {
     }
 
     private func use() {
-        if let code = PairingCode.parse(trimmedCode) { done(code) }
-        else { error = String(localized: "That is not a Tether pairing code.") }
+        if let code = PairingCode.parse(trimmedCode) {
+            let remote = RemotePairing.parse(trimmedCode)
+            if RemotePairing.hasRemoteItems(trimmedCode), remote == nil {
+                error = String(localized: "That remote pairing link is not valid. Show a new code on the Android phone and scan it again.")
+            } else {
+                done(code, remote)
+            }
+        } else {
+            error = String(localized: "That is not a Tether pairing code.")
+        }
     }
 }
 

@@ -161,6 +161,62 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(policy.shouldCloseRemote(nowMs: 260_000))
     }
 
+    func testRemoteLinkHelpersAndConfig() throws {
+        let link = "tether://pair?c=AAAA.AAECAwQFBgcICQoLDA0ODw.UGhvbmU"
+        XCTAssertFalse(RemotePairing.hasRemoteItems(link))
+        let remoteLink = "\(link)&relay=https%3A%2F%2Fbridge.example.com&room=AAECAwQFBgcICQoLDA0ODw&secret=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        XCTAssertTrue(RemotePairing.hasRemoteItems(remoteLink))
+        XCTAssertNotNil(RemotePairing.parse(remoteLink))
+        XCTAssertTrue(RemotePairing.hasRemoteItems("tether1:abc?relay=x")) // remote items anywhere in the query fail safe
+        XCTAssertEqual(RemoteHTTP.wsURL(relay: "https://bridge.example.com")?.absoluteString, "wss://bridge.example.com/v1/ws")
+        XCTAssertEqual(RemoteHTTP.wsURL(relay: "http://127.0.0.1:8080/")?.absoluteString, "ws://127.0.0.1:8080/v1/ws")
+        XCTAssertNil(RemoteHTTP.wsURL(relay: ""))
+
+        let cfg = RemoteConfig(relay: "https://bridge.example.com", room: "AAECAwQFBgcICQoLDA0ODw",
+                               secret: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", expiresAtMs: 42)
+        let data = try JSONEncoder().encode(cfg)
+        XCTAssertEqual(try JSONDecoder().decode(RemoteConfig.self, from: data), cfg)
+        XCTAssertEqual(cfg.pairing?.relay, "https://bridge.example.com")
+        let broken = RemoteConfig(relay: "http://bridge.example.com", room: "bad", secret: "x")
+        XCTAssertNil(broken.pairing)
+    }
+
+    func testServerEventsAndHttpContracts() throws {
+        XCTAssertEqual(RemoteEvent.parse("{\"t\":\"hello\",\"role\":\"client\"}"), .hello(role: "client"))
+        XCTAssertEqual(RemoteEvent.parse("{\"t\":\"peer\",\"state\":\"joined\"}"), .peer(state: "joined"))
+        XCTAssertEqual(RemoteEvent.parse("{\"t\":\"peer\",\"state\":\"left\"}"), .peer(state: "left"))
+        XCTAssertEqual(RemoteEvent.parse("{\"t\":\"wake\",\"pushed\":true}"), .wake(pushed: true, reason: nil))
+        XCTAssertEqual(RemoteEvent.parse("{\"t\":\"wake\",\"pushed\":false,\"reason\":\"client online\"}"),
+                       .wake(pushed: false, reason: "client online"))
+        XCTAssertEqual(RemoteEvent.parse("{\"t\":\"pong\"}"), .pong)
+        XCTAssertNil(RemoteEvent.parse("not json"))
+        XCTAssertEqual(RemoteEvent.parse("{\"t\":\"offer\"}"), .opaque("{\"t\":\"offer\"}"))
+
+        let v = try vectors()
+        let room = v["room"] as! String
+        let secret = v["secret"] as! String
+        let join = try XCTUnwrap(RemoteHTTP.joinBody(room: room, secret: secret, role: "gateway"))
+        let joinObject = try XCTUnwrap(JSONSerialization.jsonObject(with: join) as? [String: Any])
+        XCTAssertEqual(joinObject["role"] as? String, "gateway")
+        XCTAssertEqual(joinObject["secret"] as? String, secret)
+        let rotate = try XCTUnwrap(RemoteHTTP.rotateBody(room: room, secret: secret, newSecret: "new"))
+        let rotateObject = try XCTUnwrap(JSONSerialization.jsonObject(with: rotate) as? [String: Any])
+        XCTAssertEqual(rotateObject["newSecret"] as? String, "new")
+
+        let ticket = String(repeating: "A", count: 43)
+        let joinReply = try XCTUnwrap("{\"ticket\":\"\(ticket)\",\"expiresInMs\":60000,\"roomExpiresAtMs\":123}".data(using: .utf8))
+        let parsedJoin = try XCTUnwrap(RemoteHTTP.parseJoin(joinReply))
+        XCTAssertEqual(parsedJoin.ticket, ticket)
+        XCTAssertEqual(parsedJoin.roomExpiresAtMs, 123)
+        XCTAssertNil(RemoteHTTP.parseJoin(Data("{\"ticket\":\"short\"}".utf8)))
+        XCTAssertNil(RemoteHTTP.parseJoin(Data("not json".utf8)))
+        XCTAssertEqual(RemoteHTTP.parseExpiresAt(Data("{\"roomExpiresAtMs\":123}".utf8)), 123)
+        XCTAssertEqual(RemoteHTTP.parseExpiresAt(Data("{\"expiresAtMs\":456}".utf8)), 456)
+        XCTAssertNil(RemoteHTTP.parseExpiresAt(Data("{\"ok\":true}".utf8)))
+        XCTAssertEqual(RemoteHTTP.parseError(Data("{\"error\":\"wrong room or secret\"}".utf8)), "wrong room or secret")
+        XCTAssertNil(RemoteHTTP.parseError(Data("{}".utf8)))
+    }
+
     func testUnavailableRemoteAndRepeatedEvents() {
         var policy = TransportPolicy()
         policy.onLocal(up: false, nowMs: 0)

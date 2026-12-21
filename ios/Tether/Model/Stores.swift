@@ -4,16 +4,17 @@ import Security
 import TetherCore
 
 /// Throwaway identity for demo mode: never paired, nothing stored.
-final class MemoryIdentityStore: IdentityStore {
+final class MemoryIdentityStore: IdentityStore, RemoteConfigStore {
     private let key = P256.KeyAgreement.PrivateKey()
     func staticKey() -> P256.KeyAgreement.PrivateKey { key }
     var peerKey: Data?
     var peerName: String?
     var peripheralID: UUID?
+    var remoteConfig: RemoteConfig?
 }
 
 /// Link identity in the Keychain (available after first unlock, so BLE background wake works while locked).
-final class KeychainIdentityStore: IdentityStore {
+final class KeychainIdentityStore: IdentityStore, RemoteConfigStore {
     private let service = "app.tether.identity"
 
     private func read(_ account: String) -> Data? {
@@ -55,6 +56,12 @@ final class KeychainIdentityStore: IdentityStore {
     var peripheralID: UUID? {
         get { read("peripheral").flatMap { String(data: $0, encoding: .utf8) }.flatMap(UUID.init) }
         set { write("peripheral", newValue.map { Data($0.uuidString.utf8) }) }
+    }
+
+    /// The remote room (relay, room, secret) kept in the Keychain with the identity; never in UserDefaults.
+    var remoteConfig: RemoteConfig? {
+        get { read("remote").flatMap { try? JSONDecoder().decode(RemoteConfig.self, from: $0) } }
+        set { write("remote", newValue.flatMap { try? JSONEncoder().encode($0) }) }
     }
 }
 

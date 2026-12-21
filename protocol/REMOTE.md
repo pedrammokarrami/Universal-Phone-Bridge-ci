@@ -44,7 +44,7 @@ also rate-limited per client IP. Error bodies are `{"error":"..."}`.
 The gateway (Android phone) registers the room before showing the QR code.
 
 Request: `{"room":"<room>","secret":"<secret>","gatewayName":"<name>"}`
-- `201 {"ok":true}` — created.
+- `201 {"ok":true,"expiresAtMs":<ms>}` — created; `expiresAtMs` is the room's new expiry.
 - `409` — the room already exists (generate a new room id and retry).
 - `400` — bad format; `429` rate-limited; `503` store full.
 
@@ -56,7 +56,7 @@ client's device list (max 64 bytes, no control characters).
 Obtains a one-time WebSocket ticket. The gateway uses this too, and uses it again on every reconnect.
 
 Request: `{"room":"<room>","secret":"<secret>","role":"gateway"|"client"}`
-- `200 {"ticket":"<43 chars>","expiresInMs":60000}`.
+- `200 {"ticket":"<43 chars>","expiresInMs":60000,"roomExpiresAtMs":<ms>}`.
 - `401` wrong room/secret or expired; `400` bad input.
 
 The ticket is 32 random bytes, single-use, valid 60 s, bound to room + role, kept only in memory
@@ -67,14 +67,14 @@ upgrade, so it never appears in a URL or an access log.
 
 Renews the room expiry (default 30 days) without changing the secret.
 
-Request: `{"room":"<room>","secret":"<secret>"}` → `200 {"ok":true}`.
+Request: `{"room":"<room>","secret":"<secret>"}` → `200 {"ok":true,"expiresAtMs":<ms>}`.
 
 ### `POST /v1/rooms/rotate`
 
 Rotates the room secret and expiry; every ticket issued with the old secret stays valid until it is
 used or expires. The gateway generates a new QR code containing the new secret.
 
-Request: `{"room":"<room>","secret":"<old>","newSecret":"<new>"}` → `200 {"ok":true}`.
+Request: `{"room":"<room>","secret":"<old>","newSecret":"<new>"}` → `200 {"ok":true,"expiresAtMs":<ms>}`.
 
 ### `POST /v1/rooms/push`
 
