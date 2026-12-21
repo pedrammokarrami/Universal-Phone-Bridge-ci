@@ -186,9 +186,10 @@ class RemoteClientTest {
             waitFor(what = "the message on the phone") { gateway.got.any { it.t == T.SMS_SEND } }
             val got = gateway.got.last { it.t == T.SMS_SEND }
             assertEquals("hello", got.b.getString("body"))
-            val answer = ev.messages.poll(5, TimeUnit.SECONDS)
-            assertNotNull("no answer from the phone", answer)
-            assertEquals(T.SMS_RESULT, answer!!.t)
+            // The phone sends its call list as the session comes up; the answer to our request comes after it.
+            waitFor(what = "the answer from the phone") { ev.messages.any { it.t == T.SMS_RESULT } }
+            val answer = ev.messages.first { it.t == T.SMS_RESULT }
+            assertEquals(T.SMS_RESULT, answer.t)
             assertEquals(id, answer.re)
 
             // One audio frame each way: sealed Tether audio records on the same relay.
@@ -366,8 +367,8 @@ class RemoteClientTest {
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { gateway.received(bytes.toByteArray()) }
         }
         server.enqueue(joinOk())
-        server.enqueue(turnOk)
         server.enqueue(upgrade(listener))
+        server.enqueue(turnOk)
 
         val ev = Events()
         val remote = remoteClient(
@@ -440,8 +441,8 @@ class RemoteClientTest {
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { gateway.received(bytes.toByteArray()) }
         }
         server.enqueue(joinOk())
-        server.enqueue(turnOk)
         server.enqueue(upgrade(listener))
+        server.enqueue(turnOk)
 
         val ev = Events()
         val clock = AtomicLong(0)
@@ -547,7 +548,11 @@ private class FakeGateway(val static: KeyPair = P256.generate()) {
             hs = p
             val reply = p.receiveHello(r, { k -> paired.any { it.contentEquals(k) } }) { token }
             send(reply)
-            if (reply.kind == Kind.REJECT) return
+            if (reply.kind == Kind.REJECT) {
+                // The phone closes its Connection after a REJECT: the next HELLO starts a fresh handshake.
+                hs = null
+                return
+            }
             peerKey = p.hello!!.staticKey
             pairMode = p.hello!!.mode == Proto.MODE_PAIR
             return
