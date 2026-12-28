@@ -71,7 +71,7 @@ apply(from = rootProject.file("gradle/robolectric.gradle.kts"))   // screen test
 
 dependencies {
     implementation(project(":core")) { exclude(group = "org.json") }
-    implementation("com.google.zxing:core:3.5.4")   // reading the pairing QR code
+    implementation("com.google.zxing:core:3.6.0")   // reading the pairing QR code
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     testImplementation("org.json:json:20260814")
